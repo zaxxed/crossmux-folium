@@ -4,6 +4,7 @@
 
 #include <BoardConfig.h>
 #include <Logging.h>
+#include <PowerManager.h>
 #include <Wire.h>
 #include <esp_sleep.h>
 
@@ -15,6 +16,8 @@
 
 namespace ExtReaderBoard {
 namespace {
+
+using ExtReaderGesture::Swipe;
 
 constexpr uint8_t MCP = 0x20;
 constexpr uint8_t PN532 = 0x24;
@@ -124,6 +127,178 @@ uint8_t toButtons(const uint8_t pins) {
   return state;
 }
 
+// --- APDS-9960 ---------------------------------------------------------------
+// Swipes turns the light channel off: its 100 ms conversion would leave gaps in
+// the proximity checks that start a gesture. The gesture engine in turn never
+// exits while something covers the sensor, so a long "gesture" switches to
+// Pocket until the sensor is clear again.
+enum class ApdsMode : uint8_t { Off, Light, Pocket, Swipes };
+
+RTC_DATA_ATTR bool pocketGuard = false;  // check for a pocket before a key wake boots
+
+bool apdsPresent = false;
+ApdsMode apdsMode = ApdsMode::Off;
+bool lightWanted = false;
+bool pocketWanted = false;
+bool swipesWanted = false;
+bool covered = false;
+unsigned long modeRetryMs = 0;
+unsigned long proximityPollMs = 0;
+
+bool lightValid = false;
+unsigned long lightMs = 0;
+uint16_t clear = 0;
+uint16_t red = 0;
+uint16_t green = 0;
+uint16_t blue = 0;
+
+ExtReaderGesture::PocketTimer pocketTimer;
+bool pocketReady = false;
+bool lastPocketed = false;
+
+ExtReaderGesture::Decoder decoder;
+Swipe pendingSwipe = Swipe::None;
+bool swipeActivity = false;
+unsigned long swipeMs = 0;
+unsigned long gestureStartMs = 0;
+
+ApdsMode wantedApdsMode() {
+  if (lightWanted) return pocketWanted ? ApdsMode::Pocket : ApdsMode::Light;
+  if (swipesWanted && !covered) return ApdsMode::Swipes;
+  return pocketWanted || covered ? ApdsMode::Pocket : ApdsMode::Off;
+}
+
+bool stopApds() {
+  apdsMode = ApdsMode::Off;
+  return writeReg(APDS, 0x80, 0x00);
+}
+
+bool startApds(const ApdsMode mode) {
+  // ATIME 100 ms; PPULSE 8 x 8 us; CONTROL 25 mA proximity LED, 4x light gain
+  if (!writeReg(APDS, 0x80, 0x00) || !writeReg(APDS, 0x81, 0xDC) || !writeReg(APDS, 0x8E, 0x47) ||
+      !writeReg(APDS, 0x8F, 0x81)) {
+    return false;
+  }
+  uint8_t enable = 0x03;                           // power, light
+  if (mode == ApdsMode::Pocket) enable = 0x07;     // + proximity
+  if (mode == ApdsMode::Swipes) {
+    // Enter at 50 counts, exit below 30; 4x gain, 100 mA, 2.8 ms between
+    // datasets; 10 pulses of 32 us; all diodes; FIFO cleared, no interrupt.
+    if (!writeReg(APDS, 0xA0, 50) || !writeReg(APDS, 0xA1, 30) || !writeReg(APDS, 0xA2, 0x01) ||
+        !writeReg(APDS, 0xA3, 0x41) || !writeReg(APDS, 0xA6, 0xC9) || !writeReg(APDS, 0xAA, 0x00) ||
+        !writeReg(APDS, 0xAB, 0x04)) {
+      return false;
+    }
+    enable = 0x45;  // power, proximity, gesture
+  } else if (!writeReg(APDS, 0xAB, 0x00)) {  // leave gesture mode
+    return false;
+  }
+  return writeReg(APDS, 0x80, enable);
+}
+
+bool applyApdsMode() {
+  const ApdsMode mode = wantedApdsMode();
+  if (mode == apdsMode) return true;
+  lightValid = false;
+  pocketTimer.reset();
+  pocketReady = false;
+  lastPocketed = false;
+  decoder.reset();
+  gestureStartMs = 0;
+  if (mode == ApdsMode::Off) return stopApds();
+  if (!startApds(mode)) {
+    stopApds();
+    LOG_ERR("EXT", "APDS-9960 mode %d failed", static_cast<int>(mode));
+    return false;
+  }
+  apdsMode = mode;
+  return true;
+}
+
+bool readBurst(const uint8_t reg, uint8_t* data, const uint8_t count) {
+  Wire.beginTransmission(APDS);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(APDS, count) != count) return false;
+  for (uint8_t i = 0; i < count; ++i) data[i] = Wire.read();
+  return true;
+}
+
+// Reading the data clears AVALID, so every user shares this one copy.
+void sampleLight() {
+  uint8_t status = 0;
+  uint8_t d[8] = {};
+  if (!readReg(APDS, 0x93, status) || !(status & 0x01) || !readBurst(0x94, d, sizeof(d))) return;
+  const auto channel = [&](const int i) { return static_cast<uint16_t>(d[i] | (d[i + 1] << 8)); };
+  clear = channel(0);
+  red = channel(2);
+  green = channel(4);
+  blue = channel(6);
+  lightValid = true;
+  lightMs = millis();
+}
+
+void pollSwipe(const unsigned long now) {
+  uint8_t gconf4 = 0;
+  uint8_t pending = 0;
+  // Mode first: data that arrives after this read is picked up next time.
+  if (!readReg(APDS, 0xAB, gconf4) || !readReg(APDS, 0xAE, pending)) return;
+  const bool engaged = (gconf4 & 0x01) != 0;
+  if (pending > 32) pending = 32;
+  uint8_t data[32];
+  while (pending > 0) {
+    const uint8_t sets = pending > 8 ? 8 : pending;
+    if (!readBurst(0xFC, data, static_cast<uint8_t>(sets * 4))) return;
+    for (uint8_t i = 0; i < sets; ++i) {
+      decoder.add(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]);
+    }
+    pending -= sets;
+  }
+  if (engaged) {
+    if (gestureStartMs == 0) gestureStartMs = now | 1;
+    if (now - gestureStartMs > 1000) {
+      LOG_DBG("EXT", "Sensor covered, swipes paused");
+      decoder.reset();
+      gestureStartMs = 0;
+      covered = true;
+    }
+    return;
+  }
+  gestureStartMs = 0;
+  if (decoder.empty()) return;
+  const Swipe swipe = decoder.finish();
+  LOG_DBG("EXT", "Swipe %d: vertical %d, horizontal %d, %d samples", static_cast<int>(swipe), decoder.vertical(),
+          decoder.horizontal(), decoder.lastSamples());
+  if (swipe != Swipe::None) {
+    pendingSwipe = swipe;
+    swipeMs = now;
+    swipeActivity = true;
+  }
+}
+
+// A key squeezed in a pocket wakes the ESP. Check the sensor before anything
+// is powered up and go straight back to sleep if it still looks pocketed.
+void sleepAgainIfPocketed() {
+  if (!pocketGuard || esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1) return;
+  if (!startApds(ApdsMode::Pocket)) return;
+  delay(250);
+  uint8_t proximity = 0;
+  const bool read = readReg(APDS, 0x9C, proximity);
+  sampleLight();
+  stopApds();
+  if (!read || !lightValid || !ExtReaderGesture::looksPocketed(proximity, clear)) return;
+  // INT reports changes, so reading the keys releases it even with one held.
+  for (int i = 0; i < 10; ++i) {
+    uint8_t gpio = 0;
+    if (!readReg(MCP, GPIOA, gpio)) return;
+    delay(5);
+    if (digitalRead(INT_SHARED) == HIGH) {
+      freeink::PowerManager::armWakeOnPins(1ULL << INT_SHARED, true);
+      freeink::PowerManager::deepSleep();
+    }
+  }
+}
+
 bool setupMcp() {
   return writeReg(MCP, IOCON, 0x44) &&  // MIRROR + open-drain INT
          writeReg(MCP, GPINTENA, 0) && writeReg(MCP, GPINTENB, 0) && writeReg(MCP, IODIRA, 0xFF) &&
@@ -151,10 +326,11 @@ void begin() {
   readReg(MCP, INTFA, wakeFlags);
   readReg(MCP, INTCAPA, wakeCapture);
   // APDS-9960 off, interrupts cleared: it shares INT with the keys.
-  writeReg(APDS, 0x80, 0x00);
+  apdsPresent = stopApds();
   Wire.beginTransmission(APDS);
   Wire.write(0xE7);
   Wire.endTransmission();
+  sleepAgainIfPocketed();
 
   for (int i = 0; i < 3 && !mcpReady; ++i) {
     mcpReady = setupMcp();
@@ -226,24 +402,78 @@ bool readClimate(float& celsius, float& humidityPercent) {
 }
 
 bool setLightSensor(const bool enabled) {
-  if (!enabled) return writeReg(APDS, 0x80, 0x00);
-  return writeReg(APDS, 0x80, 0x00) && writeReg(APDS, 0x81, 0xDC) && writeReg(APDS, 0x8F, 0x01) &&
-         writeReg(APDS, 0x80, 0x03);  // power + ALS, no interrupts on the shared line
+  lightWanted = enabled;
+  return applyApdsMode();
 }
 
 bool readLux(float& lux) {
-  uint8_t status = 0;
-  if (!readReg(APDS, 0x93, status) || !(status & 0x01)) return false;
-  Wire.beginTransmission(APDS);
-  Wire.write(0x96);  // RDATAL..BDATAH
-  if (Wire.endTransmission(false) != 0) return false;
-  uint8_t d[6] = {};
-  if (Wire.requestFrom(APDS, static_cast<uint8_t>(sizeof(d))) != sizeof(d)) return false;
-  for (auto& byte : d) byte = Wire.read();
-  const auto channel = [&](const int i) { return static_cast<float>(d[i] | (d[i + 1] << 8)); };
-  lux = -0.32466f * channel(0) + 1.57837f * channel(2) - 0.73191f * channel(4);
+  sampleLight();
+  if (!lightValid || millis() - lightMs > 1000) return false;
+  lux = -0.32466f * red + 1.57837f * green - 0.73191f * blue;
   if (lux < 0) lux = 0;  // slightly negative in the dark
   return true;
+}
+
+void updateProximity(const bool pocketSleep, const bool pageSwipes) {
+  if (!apdsPresent) return;
+  pocketWanted = pocketSleep;
+  swipesWanted = pageSwipes;
+  if (!pageSwipes) {
+    covered = false;
+    pendingSwipe = Swipe::None;
+  }
+  const unsigned long now = millis();
+  if (apdsMode != wantedApdsMode()) {
+    // After a bus error, retry once a second instead of on every loop.
+    if (modeRetryMs != 0 && now - modeRetryMs < 1000) return;
+    modeRetryMs = applyApdsMode() ? 0 : (now | 1);
+    return;
+  }
+  if (apdsMode == ApdsMode::Swipes) {
+    if (now - proximityPollMs < 30) return;
+    proximityPollMs = now;
+    pollSwipe(now);
+    return;
+  }
+  if (!pocketWanted && !covered) return;
+  if (now - proximityPollMs < 250) return;
+  proximityPollMs = now;
+
+  uint8_t proximity = 0;
+  if (!readReg(APDS, 0x9C, proximity)) {
+    pocketTimer.reset();
+    return;
+  }
+  sampleLight();
+  const bool lightFresh = lightValid && now - lightMs < 1000;
+  const bool pocketed = pocketWanted && lightFresh && ExtReaderGesture::looksPocketed(proximity, clear);
+  if (pocketed != lastPocketed) {
+    lastPocketed = pocketed;
+    LOG_INF("EXT", "Pocket %s: proximity %u, clear %u", pocketed ? "candidate" : "left", proximity, clear);
+  }
+  pocketReady = pocketTimer.update(pocketed, now);
+  if (covered && proximity < ExtReaderGesture::UNCOVERED_PROXIMITY) covered = false;  // next call resumes swipes
+}
+
+bool inPocket() { return pocketReady; }
+
+ExtReaderGesture::Swipe takeSwipe() {
+  // An old swipe nobody consumed (a menu was open) must not turn a page later.
+  const Swipe swipe = millis() - swipeMs < 1000 ? pendingSwipe : Swipe::None;
+  pendingSwipe = Swipe::None;
+  return swipe;
+}
+
+bool hadSwipe() {
+  const bool had = swipeActivity;
+  swipeActivity = false;
+  return had;
+}
+
+bool prepareForSleep() {
+  pocketGuard = apdsPresent && pocketWanted;
+  stopApds();
+  return pocketReady;
 }
 
 }  // namespace ExtReaderBoard

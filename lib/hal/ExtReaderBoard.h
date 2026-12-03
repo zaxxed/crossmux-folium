@@ -13,6 +13,8 @@
 
 #if FREEINK_BOARD_EXT_READER
 
+#include "ExtReaderGesture.h"
+
 namespace ExtReaderBoard {
 
 constexpr int8_t INT_SHARED = 5;  // MCP23017 + APDS-9960, open-drain, active-low, RTC GPIO
@@ -40,6 +42,18 @@ bool readClimate(float& celsius, float& humidityPercent);
 bool setLightSensor(bool enabled);
 // False until a measurement is ready, or on a bus error.
 bool readLux(float& lux);
+
+// Call on every main loop pass. Runs the APDS-9960 only for what is enabled.
+void updateProximity(bool pocketSleep, bool pageSwipes);
+// The sensor has been covered and dark for 3 s.
+bool inPocket();
+// One swipe relative to the board, consumed on read.
+ExtReaderGesture::Swipe takeSwipe();
+// True once after a swipe, for the inactivity timer.
+bool hadSwipe();
+// Switches the APDS-9960 off. True if the device is in a pocket, where a key may
+// stay pressed and sleep must not wait for its release.
+bool prepareForSleep();
 
 }  // namespace ExtReaderBoard
 

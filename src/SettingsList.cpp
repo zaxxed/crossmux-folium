@@ -244,6 +244,13 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));
+#if FREEINK_BOARD_EXT_READER
+  emit(SettingInfo::Enum(StrId::STR_SWIPE_PAGE_TURN, &CrossPointSettings::swipePageTurn,
+                         {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "swipePageTurn",
+                         StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Toggle(StrId::STR_POCKET_SLEEP, &CrossPointSettings::pocketSleep, "pocketSleep",
+                           StrId::STR_CAT_CONTROLS));
+#endif
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                            "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,

@@ -2,6 +2,7 @@
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
+#include <ExtReaderBoard.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -1316,6 +1317,9 @@ void loop() {
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
+#if FREEINK_BOARD_EXT_READER
+  ExtReaderBoard::updateProximity(SETTINGS.pocketSleep, SETTINGS.swipePageTurn && activityManager.isReaderActivity());
+#endif
   halClock.update();
 
   // Under the render lock, so a step never overlaps the themes' gauge reads.
@@ -1361,7 +1365,11 @@ void loop() {
   // Check for any real user activity (button, touch, or tilt).
   static unsigned long lastActivityTime = millis();
   if (mappedInputManager.wasAnyPressed() || mappedInputManager.wasAnyReleased() || gpio.wasTouchActivity() ||
-      halTiltSensor.hadActivity() || remoteActed) {
+      halTiltSensor.hadActivity() || remoteActed
+#if FREEINK_BOARD_EXT_READER
+      || ExtReaderBoard::hadSwipe()
+#endif
+  ) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
@@ -1439,6 +1447,14 @@ void loop() {
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
+
+#if FREEINK_BOARD_EXT_READER
+  if (ExtReaderBoard::inPocket() && !activityManager.preventAutoSleep()) {
+    LOG_INF("SLP", "In a pocket, sleeping");
+    enterDeepSleep();
+    return;
+  }
+#endif
 
   // A hold that woke the device must be released before it can count as a new
   // in-app long press. Otherwise a user who keeps holding after wake would put

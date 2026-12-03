@@ -576,6 +576,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t imageRendering = IMAGES_DISPLAY;
   // Tilt-based page turning (X3 only — requires QMI8658 IMU)
   uint8_t tiltPageTurn = TILT_OFF;
+#if FREEINK_BOARD_EXT_READER
+  // Hand swipes over the APDS-9960 turn pages: off, normal (right = next), inverted.
+  uint8_t swipePageTurn = TILT_OFF;
+  // Sleep when the proximity sensor is covered and dark.
+  uint8_t pocketSleep = 1;
+#endif
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).

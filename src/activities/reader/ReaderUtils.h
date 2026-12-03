@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CrossPointSettings.h>
+#include <ExtReaderBoard.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalTiltSensor.h>
@@ -68,8 +69,17 @@ struct PageTurnResult {
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
-  const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
-  const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
+  bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
+  bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
+#if FREEINK_BOARD_EXT_READER
+  if (SETTINGS.swipePageTurn) {
+    using ExtReaderGesture::Swipe;
+    const Swipe swipe = ExtReaderGesture::rotate(ExtReaderBoard::takeSwipe(), SETTINGS.orientation);
+    const bool inverted = SETTINGS.swipePageTurn == CrossPointSettings::TILT_NVERTED;
+    tiltNext |= swipe == (inverted ? Swipe::Left : Swipe::Right);
+    tiltPrev |= swipe == (inverted ? Swipe::Right : Swipe::Left);
+  }
+#endif
   const bool swapFront = input.isNavDirectionSwapped();
   const auto prevButton = swapFront ? MappedInputManager::Button::Right : MappedInputManager::Button::Left;
   const auto nextButton = swapFront ? MappedInputManager::Button::Left : MappedInputManager::Button::Right;

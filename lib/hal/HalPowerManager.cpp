@@ -318,7 +318,16 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
     }
     return false;
   };
+#if FREEINK_BOARD_EXT_READER
+  const bool pocketed = ExtReaderBoard::prepareForSleep();
+  while (anyHeld()) {
+    // The key read above released INT; a squeezed key must not keep the ESP up.
+    if (pocketed && digitalRead(ExtReaderBoard::INT_SHARED) == HIGH) break;
+    delay(50);
+  }
+#else
   while (anyHeld()) delay(50);
+#endif
   freeink::PowerManager::armWakeOnPins(wakeMask, true);
   freeink::PowerManager::deepSleep();
 #elif FREEINK_DEVICE_PAPERMONO
