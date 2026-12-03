@@ -445,8 +445,12 @@ void updateProximity(const bool pocketSleep, const bool pageSwipes) {
     return;
   }
   sampleLight();
-  const bool lightFresh = lightValid && now - lightMs < 1000;
+  // Not `now`: sampleLight() may have just set lightMs to a later time.
+  const bool lightFresh = lightValid && millis() - lightMs < 1000;
   const bool pocketed = pocketWanted && lightFresh && ExtReaderGesture::looksPocketed(proximity, clear);
+  if (proximity >= ExtReaderGesture::UNCOVERED_PROXIMITY && !pocketed) {
+    LOG_DBG("EXT", "Near but not pocketed: proximity %u, clear %u, fresh %d", proximity, clear, lightFresh);
+  }
   if (pocketed != lastPocketed) {
     lastPocketed = pocketed;
     LOG_INF("EXT", "Pocket %s: proximity %u, clear %u", pocketed ? "candidate" : "left", proximity, clear);
