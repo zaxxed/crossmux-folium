@@ -30,6 +30,9 @@ struct AppEntry {
 };
 
 constexpr AppEntry kAppEntries[] = {
+#if FREEINK_BOARD_EXT_READER
+    {AppId::RoomSensor, StrId::STR_ROOM_SENSOR_TITLE, UIIcon::Standby, &ActivityManager::goToRoomSensor},
+#endif
     {AppId::Library, StrId::STR_LIBRARY, UIIcon::Library, &ActivityManager::goToLibrary},
     {AppId::FileTransfer, StrId::STR_FILE_TRANSFER, UIIcon::Transfer, &ActivityManager::goToFileTransfer},
     {AppId::OpdsBrowser, StrId::STR_OPDS_BROWSER, UIIcon::Opds, &ActivityManager::goToBrowser},

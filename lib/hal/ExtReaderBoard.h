@@ -33,6 +33,14 @@ bool interruptPending();
 // changes, so a key still held at sleep entry would wake the device on release.
 bool anyKeyHeld();
 
+// Onboard SHTC3. Blocks about 15 ms. False on a bus or checksum error.
+bool readClimate(float& celsius, float& humidityPercent);
+
+// APDS-9960 ambient light (4x gain, 100 ms). Off by default.
+bool setLightSensor(bool enabled);
+// False until a measurement is ready, or on a bus error.
+bool readLux(float& lux);
+
 }  // namespace ExtReaderBoard
 
 #endif

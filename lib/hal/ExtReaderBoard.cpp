@@ -19,6 +19,7 @@ namespace {
 constexpr uint8_t MCP = 0x20;
 constexpr uint8_t PN532 = 0x24;
 constexpr uint8_t APDS = 0x39;
+constexpr uint8_t SHTC3 = 0x70;
 
 // MCP23017 registers, IOCON.BANK = 0
 enum Mcp : uint8_t {
@@ -97,6 +98,22 @@ void quietNfc() {
   drain(7);  // ACK
   delay(3);
   drain(10);  // response; the chip sleeps once this is read
+}
+
+bool shtc3Command(const uint16_t command) {
+  Wire.beginTransmission(SHTC3);
+  Wire.write(static_cast<uint8_t>(command >> 8));
+  Wire.write(static_cast<uint8_t>(command & 0xFF));
+  return Wire.endTransmission() == 0;
+}
+
+uint8_t sensirionCrc(const uint8_t* data) {
+  uint8_t crc = 0xFF;
+  for (int i = 0; i < 2; ++i) {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; ++bit) crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x31) : crc << 1;
+  }
+  return crc;
 }
 
 uint8_t toButtons(const uint8_t pins) {
@@ -187,6 +204,46 @@ uint8_t readKeys() {
   // Hold a fast tap long enough for InputManager's debounce to accept it.
   if (latched && ++latchedPolls >= 3 && millis() - latchedMs >= 15) latched = 0;
   return toButtons(state);
+}
+
+bool readClimate(float& celsius, float& humidityPercent) {
+  if (!shtc3Command(0x3517)) return false;  // wake
+  delay(1);
+  uint8_t d[6] = {};
+  bool ok = shtc3Command(0x7866);  // temperature first, no clock stretching
+  if (ok) {
+    delay(14);
+    ok = Wire.requestFrom(SHTC3, static_cast<uint8_t>(sizeof(d))) == sizeof(d);
+    for (auto& byte : d) {
+      if (ok) byte = Wire.read();
+    }
+  }
+  shtc3Command(0xB098);  // sleep
+  if (!ok || sensirionCrc(d) != d[2] || sensirionCrc(d + 3) != d[5]) return false;
+  celsius = -45.0f + 175.0f * static_cast<float>((d[0] << 8) | d[1]) / 65536.0f;
+  humidityPercent = 100.0f * static_cast<float>((d[3] << 8) | d[4]) / 65536.0f;
+  return true;
+}
+
+bool setLightSensor(const bool enabled) {
+  if (!enabled) return writeReg(APDS, 0x80, 0x00);
+  return writeReg(APDS, 0x80, 0x00) && writeReg(APDS, 0x81, 0xDC) && writeReg(APDS, 0x8F, 0x01) &&
+         writeReg(APDS, 0x80, 0x03);  // power + ALS, no interrupts on the shared line
+}
+
+bool readLux(float& lux) {
+  uint8_t status = 0;
+  if (!readReg(APDS, 0x93, status) || !(status & 0x01)) return false;
+  Wire.beginTransmission(APDS);
+  Wire.write(0x96);  // RDATAL..BDATAH
+  if (Wire.endTransmission(false) != 0) return false;
+  uint8_t d[6] = {};
+  if (Wire.requestFrom(APDS, static_cast<uint8_t>(sizeof(d))) != sizeof(d)) return false;
+  for (auto& byte : d) byte = Wire.read();
+  const auto word = [&](const int i) { return static_cast<float>(d[i] | (d[i + 1] << 8)); };
+  lux = -0.32466f * word(0) + 1.57837f * word(2) - 0.73191f * word(4);
+  if (lux < 0) lux = 0;  // slightly negative in the dark
+  return true;
 }
 
 }  // namespace ExtReaderBoard

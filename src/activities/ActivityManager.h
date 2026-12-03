@@ -123,6 +123,9 @@ class ActivityManager {
   void goToUsbDrive();
   void goToSettings(SettingsSection openSection = SettingsSection::End);
   void goToUglyAvatar();
+#if FREEINK_BOARD_EXT_READER
+  void goToRoomSensor();
+#endif
   void goToReadingStatsMenu();
   void goToReadingStats();
   void goToInxRecent();
