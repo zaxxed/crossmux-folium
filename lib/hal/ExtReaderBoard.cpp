@@ -240,8 +240,8 @@ bool readLux(float& lux) {
   uint8_t d[6] = {};
   if (Wire.requestFrom(APDS, static_cast<uint8_t>(sizeof(d))) != sizeof(d)) return false;
   for (auto& byte : d) byte = Wire.read();
-  const auto word = [&](const int i) { return static_cast<float>(d[i] | (d[i + 1] << 8)); };
-  lux = -0.32466f * word(0) + 1.57837f * word(2) - 0.73191f * word(4);
+  const auto channel = [&](const int i) { return static_cast<float>(d[i] | (d[i + 1] << 8)); };
+  lux = -0.32466f * channel(0) + 1.57837f * channel(2) - 0.73191f * channel(4);
   if (lux < 0) lux = 0;  // slightly negative in the dark
   return true;
 }
