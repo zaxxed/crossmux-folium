@@ -23,6 +23,7 @@
 #include <HalFrontlight.h>
 
 #include "HalGPIO.h"
+#include "ExtReaderBoard.h"
 #include "Waveshare397Power.h"
 
 #if FREEINK_DEVICE_PAPERMONO
@@ -298,13 +299,20 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   if (!Waveshare397Power::setDisplayPower(false) || !Waveshare397Power::setAudioPower(false)) {
     LOG_ERR("PWR", "AXP2101 rail shutdown failed before deep sleep");
   }
+#if FREEINK_BOARD_EXT_READER
+  constexpr int8_t WAKE_PINS[] = {ExtReaderBoard::INT_SHARED};
+#else
   constexpr int8_t WAKE_PINS[] = {4, 5, 6};
+#endif
   uint64_t wakeMask = 0;
   for (const int8_t pin : WAKE_PINS) {
     pinMode(pin, INPUT_PULLUP);
     wakeMask |= 1ULL << pin;
   }
   const auto anyHeld = [&] {
+#if FREEINK_BOARD_EXT_READER
+    if (ExtReaderBoard::anyKeyHeld()) return true;
+#endif
     for (const int8_t pin : WAKE_PINS) {
       if (digitalRead(pin) == LOW) return true;
     }

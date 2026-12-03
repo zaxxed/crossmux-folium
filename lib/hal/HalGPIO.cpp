@@ -19,6 +19,7 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 
+#include "ExtReaderBoard.h"
 #include "Waveshare397Power.h"
 
 #if FREEINK_DEVICE_MURPHY_M4
@@ -101,7 +102,11 @@ constexpr char NVS_KEY_M4_BATCH[] = "m4_batch_v3";
 
 #if FREEINK_DEVICE_WAVESHARE_EPAPER_397
 uint8_t wavesharePowerButtonHook() {
-  return Waveshare397Power::powerButtonPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_POWER) : 0;
+  uint8_t state = Waveshare397Power::powerButtonPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_POWER) : 0;
+#if FREEINK_BOARD_EXT_READER
+  state |= ExtReaderBoard::readKeys();
+#endif
+  return state;
 }
 #endif
 
@@ -233,6 +238,9 @@ void HalGPIO::begin() {
   return;
 #endif
 #if FREEINK_DEVICE_WAVESHARE_EPAPER_397
+#if FREEINK_BOARD_EXT_READER
+  ExtReaderBoard::begin();
+#endif
   InputManager::setButtonHook(wavesharePowerButtonHook);
 #endif
 #if FREEINK_DEVICE_MURPHY_M4
@@ -301,7 +309,19 @@ bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(b
 
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const { return inputMgr.wasPressed(buttonIndex); }
 
-uint8_t HalGPIO::physicalPressedMask() const { return inputMgr.physicalPressedMask(); }
+uint8_t HalGPIO::physicalPressedMask() const {
+#if FREEINK_BOARD_EXT_READER
+  // Expander keys arrive through the button hook, which InputManager does not
+  // count as physical. There is no touch here, so every press edge is a key.
+  uint8_t mask = 0;
+  for (uint8_t i = BTN_BACK; i <= BTN_POWER; ++i) {
+    if (inputMgr.wasPressed(i)) mask |= static_cast<uint8_t>(1u << i);
+  }
+  return mask;
+#else
+  return inputMgr.physicalPressedMask();
+#endif
+}
 
 bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed(); }
 
@@ -311,6 +331,9 @@ bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
 
 bool HalGPIO::rawInputActive() {
   if (inputMgr.isPowerButtonPhysicallyPressed()) return true;
+#if FREEINK_BOARD_EXT_READER
+  if (ExtReaderBoard::interruptPending()) return true;
+#endif
 #if FREEINK_DEVICE_LILYGO
   if (BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3 && BoardT5S3::readButton()) return true;
 #endif

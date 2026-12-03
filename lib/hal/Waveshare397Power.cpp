@@ -7,6 +7,8 @@
 #include <Logging.h>
 #include <Wire.h>
 
+#include "ExtReaderBoard.h"
+
 namespace Waveshare397Power {
 namespace {
 
@@ -49,6 +51,11 @@ enum class Register : uint8_t {
 };
 
 constexpr uint8_t CHIP_ID = 0x4A;
+#if FREEINK_BOARD_EXT_READER
+constexpr uint8_t CHARGE_CURRENT = ExtReaderBoard::CHARGE_CURRENT_300MA;
+#else
+constexpr uint8_t CHARGE_CURRENT = 0x08;
+#endif
 constexpr uint8_t ALDO_AUDIO = 0x03;
 constexpr uint8_t ALDO_DISPLAY = 0x04;
 constexpr uint8_t PKEY_TIMING_1S_ON_4S_OFF = 0x02;
@@ -82,7 +89,7 @@ bool updateBits(Register reg, uint8_t mask, uint8_t value) {
 bool configure() {
   return updateBits(Register::VbusVoltage, 0x0F, 0x06) && updateBits(Register::VbusCurrent, 0x07, 0x04) &&
          updateBits(Register::Voff, 0x07, 0x00) && updateBits(Register::Key, 0x0F, PKEY_TIMING_1S_ON_4S_OFF) &&
-         updateBits(Register::Precharge, 0x03, 0x02) && updateBits(Register::ChargeCurrent, 0x1F, 0x08) &&
+         updateBits(Register::Precharge, 0x03, 0x02) && updateBits(Register::ChargeCurrent, 0x1F, CHARGE_CURRENT) &&
          updateBits(Register::Termination, 0x0F, 0x01) && updateBits(Register::TargetVoltage, 0x07, 0x03) &&
          updateBits(Register::Backup, 0x07, 0x04) && updateBits(Register::LowBattery, 0xFF, 0x55) &&
          updateBits(Register::Adc, 0x1F, 0x1D) && updateBits(Register::BatteryDetect, 0x01, 0x01) &&
@@ -104,7 +111,13 @@ bool begin() {
   Wire.begin(sensors.i2cSda, sensors.i2cScl, sensors.i2cHz);
   pinMode(IRQ_PIN, INPUT_PULLUP);
   uint8_t chipId = 0;
-  if (!read(Register::ChipId, chipId) || chipId != CHIP_ID || !configure()) return false;
+  bool configured = false;
+  // One early transaction can fail after a reset in the middle of NFC traffic.
+  for (int attempt = 0; attempt < 3 && !configured; ++attempt) {
+    if (attempt > 0) delay(20);
+    configured = read(Register::ChipId, chipId) && chipId == CHIP_ID && configure();
+  }
+  if (!configured) return false;
   ready = true;
   uint8_t status1 = 0;
   uint8_t status2 = 0;
