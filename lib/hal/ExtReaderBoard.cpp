@@ -5,6 +5,7 @@
 #include <BoardConfig.h>
 #include <Logging.h>
 #include <Wire.h>
+#include <esp_sleep.h>
 
 #include "HalGPIO.h"
 
@@ -45,6 +46,11 @@ uint8_t level = 0;    // keys down at the last expander read
 uint8_t latched = 0;  // taps already released again when INT was serviced
 uint8_t latchedPolls = 0;
 unsigned long latchedMs = 0;
+
+// Wake diagnostics, captured before the expander is reconfigured.
+uint8_t wakeFlags = 0;
+uint8_t wakeCapture = 0xFF;
+bool wakeLogged = false;
 
 bool writeReg(const uint8_t addr, const uint8_t reg, const uint8_t value) {
   Wire.beginTransmission(addr);
@@ -125,6 +131,8 @@ void begin() {
   pinMode(INT_SHARED, INPUT_PULLUP);
 
   quietNfc();
+  readReg(MCP, INTFA, wakeFlags);
+  readReg(MCP, INTCAPA, wakeCapture);
   // APDS-9960 off, interrupts cleared: it shares INT with the keys.
   writeReg(APDS, 0x80, 0x00);
   Wire.beginTransmission(APDS);
@@ -153,6 +161,13 @@ bool anyKeyHeld() {
 
 uint8_t readKeys() {
   if (!mcpReady) return 0;
+  // The USB host needs a moment to reopen the port after a wake.
+  if (!wakeLogged && millis() > 3000) {
+    wakeLogged = true;
+    LOG_INF("EXT", "Wake cause %d, ext1 0x%llx, key flags 0x%02X captured 0x%02X",
+            static_cast<int>(esp_sleep_get_wakeup_cause()),
+            static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), wakeFlags, wakeCapture);
+  }
   // The bus stays quiet while nothing is pressed.
   if (level != 0 || interruptPending()) {
     uint8_t flags = 0;
