@@ -44,8 +44,10 @@ bool createCache(GfxRenderer& renderer, const char* bitmapPath) {
           bitmap.parseHeaders() == BmpReaderError::Ok && cacheFile.write(&header, sizeof(header)) == sizeof(header);
 
       renderer.setRenderMode(GfxRenderer::BW);
+      // Frame k is the image in panel orientation k, so a cache made before
+      // FREEINK_DISPLAY_ROTATE_180 changed stays right (toPanel is its own inverse).
       for (uint8_t orientation = 0; generated && orientation < ORIENTATION_COUNT; ++orientation) {
-        renderer.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
+        renderer.setOrientation(GfxRenderer::toPanel(static_cast<GfxRenderer::Orientation>(orientation)));
         renderer.clearScreen();
         generated =
             bitmap.rewindToData() == BmpReaderError::Ok &&
@@ -96,7 +98,7 @@ bool createCacheFromPng(GfxRenderer& renderer, const char* pngPath) {
 // This operation writes pixel bytes into the renderer framebuffer.
 // cppcheck-suppress constParameterReference
 bool load(GfxRenderer& renderer) {
-  const uint8_t orientation = static_cast<uint8_t>(renderer.getOrientation());
+  const uint8_t orientation = static_cast<uint8_t>(renderer.getPanelOrientation());
   if (!isValidOrientation(orientation)) return false;
   if (!recoverBackup()) return false;
 

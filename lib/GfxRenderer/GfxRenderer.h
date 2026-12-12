@@ -1,4 +1,8 @@
 #pragma once
+
+#ifndef FREEINK_DISPLAY_ROTATE_180
+#define FREEINK_DISPLAY_ROTATE_180 0
+#endif
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 
@@ -262,6 +266,14 @@ class GfxRenderer {
   // Orientation control (affects logical width/height and coordinate transforms)
   void setOrientation(const Orientation o) { orientation = o; }
   Orientation getOrientation() const { return orientation; }
+  // The panel orientation a logical one is drawn in. FREEINK_DISPLAY_ROTATE_180
+  // (a board mounted the other way round) turns every screen by 180 degrees:
+  // Portrait <-> PortraitInverted, LandscapeClockwise <-> LandscapeCounterClockwise.
+  // Callers keep working in logical orientations; only pixel mapping uses this.
+  static constexpr Orientation toPanel(const Orientation o) {
+    return FREEINK_DISPLAY_ROTATE_180 ? static_cast<Orientation>((static_cast<int>(o) + 2) % 4) : o;
+  }
+  Orientation getPanelOrientation() const { return toPanel(orientation); }
 
   // Fading fix control
   void setFadingFix(const bool enabled) { fadingFix = enabled; }
