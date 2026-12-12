@@ -277,9 +277,16 @@ void pollSwipe(const unsigned long now) {
   }
 }
 
-// Keys (GPIO5) and, when fitted, the snub (GPIO4). Arms the snub's
-// wake-up-and-sleep mode, or a 20 s re-check if the knob is deflected.
-uint64_t armWakeSources() { return (1ULL << INT_SHARED) | ExtReaderSnub::armForSleep(); }
+bool backPressed() { return digitalRead(BACK_PIN) == LOW; }
+
+// Keys (GPIO5), the Back button (GPIO6) and, when fitted, the snub (GPIO4).
+// Arms the snub's wake-up-and-sleep mode, or a 20 s re-check if the knob is
+// deflected. A Back button held down (in a pocket) stays out of the ANY_LOW
+// mask, or it would wake the reader at once.
+uint64_t armWakeSources() {
+  const uint64_t back = backPressed() ? 0 : 1ULL << BACK_PIN;
+  return (1ULL << INT_SHARED) | back | ExtReaderSnub::armForSleep();
+}
 
 [[noreturn]] void sleepAgain() {
   freeink::PowerManager::armWakeOnPins(armWakeSources(), true);
@@ -319,7 +326,8 @@ bool setupMcp() {
 }  // namespace
 
 void begin() {
-  // Rocker pins now carry PN532 IRQ (4) and the shared INT (5). BOOT stays Back.
+  // Rocker pins now carry PN532 IRQ or snub INT (4), the shared INT (5) and a
+  // Back button (6). BOOT stays Back as well.
   auto& board = BoardConfig::ACTIVE;
   board.inputStyle = BoardConfig::InputStyle::DigitalButtons;
   board.input.confirm = BoardConfig::PIN_UNASSIGNED;
@@ -331,6 +339,7 @@ void begin() {
   Wire.begin(board.sensors.i2cSda, board.sensors.i2cScl, I2C_HZ);
   Wire.setTimeOut(50);
   pinMode(INT_SHARED, INPUT_PULLUP);
+  pinMode(BACK_PIN, INPUT_PULLUP);
 
   quietNfc();
   readReg(MCP, INTFA, wakeFlags);
@@ -358,10 +367,12 @@ void begin() {
   LOG_INF("EXT", "MCP23017 keys ready, INT=%d", digitalRead(INT_SHARED));
 }
 
-bool interruptPending() { return (mcpReady && digitalRead(INT_SHARED) == LOW) || ExtReaderSnub::active(); }
+bool interruptPending() {
+  return (mcpReady && digitalRead(INT_SHARED) == LOW) || backPressed() || ExtReaderSnub::active();
+}
 
 bool anyKeyHeld() {
-  if (ExtReaderSnub::held()) return true;
+  if (backPressed() || ExtReaderSnub::held()) return true;
   uint8_t gpio = 0xFF;
   return mcpReady && readReg(MCP, GPIOA, gpio) && (~gpio & KEY_MASK) != 0;
 }
@@ -370,13 +381,16 @@ uint8_t readKeys() {
   // The USB host needs a moment to reopen the port after a wake.
   if (!wakeLogged && millis() > 3000) {
     wakeLogged = true;
-    LOG_INF("EXT", "Wake cause %d, ext1 0x%llx (GPIO5 keys 0x20, GPIO4 snub 0x10), key flags 0x%02X captured 0x%02X",
+    LOG_INF("EXT",
+            "Wake cause %d, ext1 0x%llx (GPIO5 keys 0x20, GPIO4 snub 0x10, GPIO6 Back 0x40), key flags 0x%02X "
+            "captured 0x%02X",
             static_cast<int>(esp_sleep_get_wakeup_cause()),
             static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), wakeFlags, wakeCapture);
   }
+  const uint8_t back = backPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_BACK) : 0;
   // Same bit order as the expander keys.
   const uint8_t snubKeys = ExtReaderSnub::readKeys();
-  if (!mcpReady) return toButtons(snubKeys);
+  if (!mcpReady) return toButtons(snubKeys) | back;
   // The bus stays quiet while nothing is pressed.
   if (level != 0 || interruptPending()) {
     uint8_t flags = 0;
@@ -395,7 +409,7 @@ uint8_t readKeys() {
   const uint8_t state = level | latched | snubKeys;
   // Hold a fast tap long enough for InputManager's debounce to accept it.
   if (latched && ++latchedPolls >= 3 && millis() - latchedMs >= 15) latched = 0;
-  return toButtons(state);
+  return toButtons(state) | back;
 }
 
 bool readClimate(float& celsius, float& humidityPercent) {
