@@ -3,6 +3,7 @@
 #include <BoardConfig.h>
 #include <Epub.h>
 #include <ExtReaderBoard.h>
+#include <ExtReaderSnub.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -1319,6 +1320,7 @@ void loop() {
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
 #if FREEINK_BOARD_EXT_READER
   ExtReaderBoard::updateProximity(SETTINGS.pocketSleep, SETTINGS.swipePageTurn && activityManager.isReaderActivity());
+  ExtReaderSnub::setEnabled(SETTINGS.snubEnabled != 0);
 #endif
   halClock.update();
 

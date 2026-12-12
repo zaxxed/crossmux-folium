@@ -11,6 +11,8 @@
 #include <Wire.h>
 #include <esp_sleep.h>
 
+#include <cstring>
+
 #include "SnubNav.h"
 #include "Tmag5273.h"
 
@@ -31,7 +33,10 @@ RTC_DATA_ATTR bool rtcRetry = false;  // the 20 s timer was armed for a deflecte
 
 Tmag5273 tmag;
 snub::Navigator nav;
-bool ready = false;
+bool found = false;    // the sensor answered at boot
+bool enabled = true;   // Settings toggle
+bool ready = false;    // found and calibrated
+bool calibrating = false;
 bool armed = false;  // wake-up-and-sleep, waiting for INT
 unsigned long lastMotionMs = 0;
 
@@ -129,6 +134,10 @@ bool average(snub::Vec3& out, const int n) {
 // +3 to +9 mT when a key fires, +11 to +13 at full tilt), so Z catches all
 // five. zShare is the Z margin as a share of pressOn, so it scales with the
 // magnet. The Z threshold has 2 mT steps (266 mT range, 7 bits).
+// The flush diaphragm (hardware/snub/flush_rig.sculta) may lower |Z| on an edge
+// press instead, but its tilts are large (~27 mT at the stop, model), so a tilt
+// toward zero still crosses the X/Y threshold while the offset stays under
+// about (27 - dirOn) / 2 = 7 mT.
 bool arm(const float zShare, const uint16_t intervalMs) {
   const auto& r = nav.rest();
   const auto& c = nav.config();
@@ -192,8 +201,9 @@ bool begin() {
     LOG_INF("SNUB", "No TMAG5273 at 0x35: magnetic snub off");
     return false;
   }
+  found = true;
   if (!loadConfig()) {
-    LOG_ERR("SNUB", "TMAG5273 found but not calibrated: run the hwtest snub app ('c'). Snub off");
+    LOG_ERR("SNUB", "TMAG5273 found but not calibrated: Settings > Controls > Calibrate Snub. Snub off");
     tmag.sleep();
     return false;
   }
@@ -220,7 +230,7 @@ bool begin() {
 }
 
 uint8_t readKeys() {
-  if (!ready) return 0;
+  if (!ready || !enabled || calibrating) return 0;
   const unsigned long now = millis();
   if (armed) {
     if (digitalRead(INT_PIN) == HIGH) return 0;
@@ -248,17 +258,35 @@ uint8_t readKeys() {
   return key;
 }
 
-bool active() { return ready && (!armed || digitalRead(INT_PIN) == LOW); }
+// Calibration samples every 10 ms too, so it keeps the main loop from idling.
+bool active() { return calibrating || (ready && enabled && (!armed || digitalRead(INT_PIN) == LOW)); }
+
+bool present() { return found; }
+
+void setEnabled(const bool on) {
+  if (on == enabled) return;
+  enabled = on;
+  if (!ready || calibrating) return;
+  armed = false;
+  if (on) {
+    tmag.active();
+    lastMotionMs = millis();
+  } else {
+    tmag.sleep();
+  }
+  LOG_INF("SNUB", "Snub %s", on ? "on" : "off");
+}
 
 bool held() {
-  if (!ready) return false;
+  if (!ready || !enabled) return false;
   readKeys();
   return nav.key() != snub::NONE;
 }
 
 uint64_t armForSleep() {
   rtcRetry = false;
-  if (!ready) return 0;
+  if (found && (!ready || !enabled)) tmag.sleep();
+  if (!ready || !enabled) return 0;
   rtcRest = nav.rest();
   rtcRestValid = true;
   // Firmer than while awake (40 % of pressOn on Z): a full tilt or a press
@@ -280,6 +308,219 @@ uint64_t armForSleep() {
 }
 
 bool retryWake() { return rtcRetry && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }
+
+// --- Calibration ---------------------------------------------------------------
+
+namespace {
+
+constexpr unsigned long CAL_SETTLE_MS = 1000;   // after the screen asks for hands off
+constexpr int CAL_REST_SAMPLES = 50;            // 10 ms apart
+constexpr float CAL_REST_SPREAD_MT = 2.0f;      // more than this and a hand is still on it
+constexpr unsigned long CAL_STEP_TIMEOUT_MS = 20000;
+constexpr unsigned long CAL_PEAK_MS = 1500;
+constexpr unsigned long CAL_RELEASE_MS = 5000;
+
+CalStep calStep = CalStep::Idle;
+CalError calError = CalError::None;
+unsigned long calStepMs = 0;
+unsigned long calSampleMs = 0;
+uint8_t calPhase = 0;  // moves: 0 waiting, 1 peak, 2 release
+unsigned long calPhaseMs = 0;
+int calCount = 0;
+snub::Vec3 calSum, calMin, calMax, calRest, calRight, calUp, calPress, calPeak;
+
+// Back to normal use with whatever calibration is in place.
+void calStop() {
+  calibrating = false;
+  armed = false;
+  if (ready && enabled) {
+    tmag.active();
+    lastMotionMs = millis();
+  } else {
+    tmag.sleep();
+  }
+}
+
+void calFail(const CalError error) {
+  calStop();
+  calStep = CalStep::Failed;
+  calError = error;
+  LOG_ERR("SNUB", "Calibration failed (%d)", static_cast<int>(error));
+}
+
+void calNext(const CalStep step) {
+  calStep = step;
+  calStepMs = millis();
+  calPhase = 0;
+  calCount = 0;
+  calSum = {};
+}
+
+float calScore(const bool press, const snub::Vec3& s) {
+  if (press) return fabsf(s.z - calRest.z);
+  const float dx = s.x - calRest.x, dy = s.y - calRest.y;
+  return sqrtf(dx * dx + dy * dy);
+}
+
+CalError reasonFor(const char* why) {
+  if (!why) return CalError::LittleTilt;
+  if (strncmp(why, "too little sideways", 19) == 0) return CalError::LittleTilt;
+  if (strncmp(why, "too little press", 16) == 0) return CalError::LittlePress;
+  if (strncmp(why, "Right and Up", 12) == 0) return CalError::NotSquare;
+  if (strncmp(why, "the press leans", 15) == 0) return CalError::PressLeans;
+  if (strncmp(why, "edge and centre", 15) == 0) return CalError::EdgeLikeCentre;
+  return CalError::LittleTilt;
+}
+
+void calFinish() {
+  snub::Config c = nav.config();
+  const char* why = nullptr;
+  if (!snub::calibrate(calRest, calRight, calUp, calPress, c, &why)) {
+    LOG_ERR("SNUB", "Calibration rejected: %s", why ? why : "?");
+    calFail(reasonFor(why));
+    return;
+  }
+  Preferences prefs;
+  bool saved = prefs.begin("snub", false);
+  if (saved) {
+    saved = prefs.putBytes("cfg", &c, sizeof(c)) == sizeof(c) && prefs.putBytes("rest", &calRest, sizeof(calRest)) == sizeof(calRest);
+    prefs.end();
+  }
+  if (!saved) {
+    calFail(CalError::Save);
+    return;
+  }
+  nav.setConfig(c);
+  nav.setRest(calRest);
+  rtcRest = calRest;
+  rtcRestValid = true;
+  ready = true;
+  calibrating = false;
+  calStep = CalStep::Done;
+  calError = CalError::None;
+  armed = false;
+  lastMotionMs = millis();
+  if (!enabled) tmag.sleep();
+  LOG_INF("SNUB", "Calibrated: rest %.1f %.1f %.1f, right %.1f %.1f, up %.1f %.1f, press %.1f mT; dirOn %.2f pressOn %.2f",
+          calRest.x, calRest.y, calRest.z, calRight.x - calRest.x, calRight.y - calRest.y, calUp.x - calRest.x,
+          calUp.y - calRest.y, calPress.z - calRest.z, c.dirOn, c.pressOn);
+}
+
+// One move: wait for it to start, take the peak over 1.5 s, wait for the release.
+void calMove(const bool press, const snub::Vec3& s, snub::Vec3& out, const CalStep next) {
+  const unsigned long now = millis();
+  const float score = calScore(press, s);
+  switch (calPhase) {
+    case 0:
+      if (now - calStepMs > CAL_STEP_TIMEOUT_MS) return calFail(CalError::Timeout);
+      if (score > (press ? 5.0f : 2.0f)) {
+        calPeak = s;
+        calPhase = 1;
+        calPhaseMs = now;
+      }
+      return;
+    case 1:
+      if (score > calScore(press, calPeak)) calPeak = s;
+      if (now - calPhaseMs >= CAL_PEAK_MS) {
+        out = calPeak;
+        LOG_INF("SNUB", "Calibration step %d: %.1f %.1f %.1f mT change", static_cast<int>(calStep), out.x - calRest.x,
+                out.y - calRest.y, out.z - calRest.z);
+        calPhase = 2;
+        calPhaseMs = now;
+      }
+      return;
+    default:
+      if ((calScore(false, s) < 1.2f && fabsf(s.z - calRest.z) < 3.0f) || now - calPhaseMs > CAL_RELEASE_MS) {
+        if (next == CalStep::Done) {
+          calFinish();
+        } else {
+          calNext(next);
+        }
+      }
+      return;
+  }
+}
+
+}  // namespace
+
+void calibrationStart() {
+  calError = CalError::None;
+  if (!found) {
+    calStep = CalStep::Failed;
+    calError = CalError::NoSensor;
+    return;
+  }
+  calibrating = true;
+  armed = false;
+  if (!tmag.active()) readFailed();
+  calNext(CalStep::Rest);
+  calMin = {1e9f, 1e9f, 1e9f};
+  calMax = {-1e9f, -1e9f, -1e9f};
+  LOG_INF("SNUB", "Calibration started");
+}
+
+void calibrationCancel() {
+  if (calibrating) {
+    calStop();
+    LOG_INF("SNUB", "Calibration cancelled");
+  }
+  calStep = CalStep::Idle;
+  calError = CalError::None;
+}
+
+void calibrationPoll() {
+  if (!calibrating) return;
+  const unsigned long now = millis();
+  if (now - calSampleMs < 10) return;
+  calSampleMs = now;
+  snub::Vec3 s;
+  if (!sample(s)) {
+    if (now - calStepMs > CAL_STEP_TIMEOUT_MS) calFail(CalError::NoSensor);
+    return;
+  }
+  switch (calStep) {
+    case CalStep::Rest: {
+      if (now - calStepMs < CAL_SETTLE_MS) return;
+      calSum.x += s.x;
+      calSum.y += s.y;
+      calSum.z += s.z;
+      calMin = {fminf(calMin.x, s.x), fminf(calMin.y, s.y), fminf(calMin.z, s.z)};
+      calMax = {fmaxf(calMax.x, s.x), fmaxf(calMax.y, s.y), fmaxf(calMax.z, s.z)};
+      if (++calCount < CAL_REST_SAMPLES) return;
+      const bool still = calMax.x - calMin.x < CAL_REST_SPREAD_MT && calMax.y - calMin.y < CAL_REST_SPREAD_MT &&
+                         calMax.z - calMin.z < CAL_REST_SPREAD_MT;
+      const snub::Vec3 mean = {calSum.x / calCount, calSum.y / calCount, calSum.z / calCount};
+      calCount = 0;
+      calSum = {};
+      calMin = {1e9f, 1e9f, 1e9f};
+      calMax = {-1e9f, -1e9f, -1e9f};
+      if (!still) {
+        if (now - calStepMs > CAL_STEP_TIMEOUT_MS) calFail(CalError::Timeout);
+        return;  // a hand on the knob: measure again
+      }
+      if (sqrtf(mean.x * mean.x + mean.y * mean.y + mean.z * mean.z) < nav.config().minField) {
+        return calFail(CalError::NoMagnet);
+      }
+      calRest = mean;
+      calNext(CalStep::Right);
+      return;
+    }
+    case CalStep::Right:
+      return calMove(false, s, calRight, CalStep::Up);
+    case CalStep::Up:
+      return calMove(false, s, calUp, CalStep::Press);
+    case CalStep::Press:
+      return calMove(true, s, calPress, CalStep::Done);
+    default:
+      return;
+  }
+}
+
+CalStep calibrationStep() { return calStep; }
+
+uint8_t calibrationPhase() { return calPhase; }
+
+CalError calibrationError() { return calError; }
 
 }  // namespace ExtReaderSnub
 

@@ -38,6 +38,7 @@ enum class SettingAction {
   KeyboardLayouts,
   HomeButton,
   TapZones,
+  SnubCalibration,  // Folium magnetic snub (FREEINK_BOARD_EXT_READER)
 };
 
 struct SettingInfo {

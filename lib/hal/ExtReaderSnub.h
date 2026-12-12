@@ -9,8 +9,9 @@
 // change them there (the host test, tools/test_snub.cpp, covers SnubNav) and
 // copy them over.
 //
-// Calibration comes from NVS (namespace "snub", key "cfg"), where the hwtest
-// `snub` app's 'c' command stores it. Without it the snub stays off.
+// Calibration lives in NVS (namespace "snub", key "cfg"). Settings > Controls >
+// Calibrate Snub writes it (calibrationStart() below), as does the hwtest `snub`
+// app's 'c' command. Without it the snub stays off.
 
 #include <cstdint>
 
@@ -24,6 +25,12 @@ constexpr int8_t INT_PIN = 4;
 // Probes the sensor, loads the calibration and sets the rest field. Wire must
 // be up. False if there is no sensor or no calibration (snub off).
 bool begin();
+
+// The sensor answered at boot (calibrated or not).
+bool present();
+
+// The Settings toggle. Off: no keys, no wake, the sensor sleeps (5 nA).
+void setEnabled(bool enabled);
 
 // Keys held now, in expander bit order (bit 0..4 = Right, Select, Left, Up,
 // Down). Polls the sensor while the knob is in use; otherwise only checks INT.
@@ -43,5 +50,20 @@ uint64_t armForSleep();
 // After the 20 s timer wake that armForSleep() set: true if the reader should go
 // straight back to sleep (it was woken only to re-check the knob).
 bool retryWake();
+
+// Guided calibration, the same steps as the hwtest app: rest (hands off), the
+// right edge pressed fully, the top edge, then the middle. Each move is caught when it starts, its
+// peak taken over 1.5 s, and the step ends once the knob is let go. The snub's
+// keys are off while it runs. Call calibrationPoll() on every loop pass.
+enum class CalStep : uint8_t { Idle, Rest, Right, Up, Press, Done, Failed };
+enum class CalError : uint8_t { None, NoSensor, NoMagnet, Timeout, LittleTilt, LittlePress, NotSquare, PressLeans, EdgeLikeCentre, Save };
+void calibrationStart();
+void calibrationCancel();
+void calibrationPoll();
+CalStep calibrationStep();
+// Within Right / Up / Press: 0 waiting for the move, 1 holding (peak being
+// taken), 2 waiting for the release.
+uint8_t calibrationPhase();
+CalError calibrationError();
 
 }  // namespace ExtReaderSnub

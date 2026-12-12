@@ -38,6 +38,7 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "SnubCalibrationActivity.h"
 #include "TapZoneSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/home/FileBrowserActivity.h"
@@ -692,6 +693,11 @@ void SettingsActivity::toggleSetting(const SettingInfo& setting) {
         break;
       case SettingAction::TapZones:
         startActivityForResultWith<TapZoneSettingsActivity>(resultHandler);
+        break;
+      case SettingAction::SnubCalibration:
+#if FREEINK_BOARD_EXT_READER
+        startActivityForResultWith<SnubCalibrationActivity>(resultHandler);
+#endif
         break;
       case SettingAction::None:
         // Do nothing

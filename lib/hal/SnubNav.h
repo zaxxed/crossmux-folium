@@ -3,9 +3,10 @@
 // Pure logic, no hardware access, so it runs on the host (tools/test_snub.cpp)
 // and moves into the reader firmware unchanged. Design: docs/05-magnetic-snub.md.
 //
-// The knob carries a 6 x 1.5 mm disc magnet a few mm above the sensor. Tilting
-// it swings the magnet sideways (X/Y field); pressing it brings the magnet
-// closer (Z field grows). Everything is measured relative to the rest field
+// The knob carries a small disc magnet (6 x 1.5 mm in the cap design, 5 x 1.5 mm
+// in the flush diaphragm) a few mm above the sensor. Tilting it, or pressing an
+// edge, swings the magnet sideways (X/Y field); pressing the middle brings the
+// magnet closer (Z field grows). Everything is measured relative to the rest field
 // captured with the knob untouched, so magnet strength, gap and small
 // mounting offsets cancel out.
 //
@@ -109,6 +110,16 @@ inline bool calibrate(const Vec3& rest, const Vec3& right, const Vec3& up, const
   c.leakUp = (px * c.upX + py * c.upY) / pn;
   // Usable travel: what is left of each full tilt once its own press part is removed
   const float pr = (right.z - rest.z) * c.pressSign, pu = (up.z - rest.z) * c.pressSign;
+  // An edge press also moves the magnet up or down. Directions are checked
+  // before Select, so that is harmless while it stays well below a centre
+  // press; close to it, a firm edge press that sinks before it tilts reads as
+  // Select. Seen on a flush diaphragm that hinges at its far edge (model: about
+  // a third of the centre press).
+  const float edgeZ = fabsf(pr) > fabsf(pu) ? fabsf(pr) : fabsf(pu);
+  if (edgeZ > 0.6f * fabsf(pz)) {
+    if (why) *why = "edge and centre presses move the knob alike: press the middle straight down, or stiffen the rim";
+    return false;
+  }
   const float rt = rn - c.leakRight * (pr > 0 ? pr : 0);
   const float ut = un - c.leakUp * (pu > 0 ? pu : 0);
   const float lateral = rt < ut ? rt : ut;

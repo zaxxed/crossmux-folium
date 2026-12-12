@@ -250,6 +250,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Toggle(StrId::STR_POCKET_SLEEP, &CrossPointSettings::pocketSleep, "pocketSleep",
                            StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Toggle(StrId::STR_SNUB, &CrossPointSettings::snubEnabled, "snubEnabled", StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Action(StrId::STR_SNUB_CALIBRATE, SettingAction::SnubCalibration, StrId::STR_CAT_CONTROLS));
 #endif
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                            "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
