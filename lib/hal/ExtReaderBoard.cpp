@@ -8,6 +8,7 @@
 #include <Wire.h>
 #include <esp_sleep.h>
 
+#include "ExtReaderSnub.h"
 #include "HalGPIO.h"
 
 #if !FREEINK_DEVICE_WAVESHARE_EPAPER_397
@@ -276,10 +277,21 @@ void pollSwipe(const unsigned long now) {
   }
 }
 
+// Keys (GPIO5) and, when fitted, the snub (GPIO4). Arms the snub's
+// wake-up-and-sleep mode, or a 20 s re-check if the knob is deflected.
+uint64_t armWakeSources() { return (1ULL << INT_SHARED) | ExtReaderSnub::armForSleep(); }
+
+[[noreturn]] void sleepAgain() {
+  freeink::PowerManager::armWakeOnPins(armWakeSources(), true);
+  freeink::PowerManager::deepSleep();
+}
+
 // A key squeezed in a pocket wakes the ESP. Check the sensor before anything
 // is powered up and go straight back to sleep if it still looks pocketed.
 void sleepAgainIfPocketed() {
-  if (!pocketGuard || esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1) return;
+  if (!pocketGuard) return;
+  const auto cause = esp_sleep_get_wakeup_cause();
+  if (cause != ESP_SLEEP_WAKEUP_EXT1 && cause != ESP_SLEEP_WAKEUP_TIMER) return;
   if (!startApds(ApdsMode::Pocket)) return;
   delay(250);
   uint8_t proximity = 0;
@@ -288,14 +300,12 @@ void sleepAgainIfPocketed() {
   stopApds();
   if (!read || !lightValid || !ExtReaderGesture::looksPocketed(proximity, clear)) return;
   // INT reports changes, so reading the keys releases it even with one held.
+  // Without the expander (snub-only build) there is nothing to read.
   for (int i = 0; i < 10; ++i) {
     uint8_t gpio = 0;
-    if (!readReg(MCP, GPIOA, gpio)) return;
+    readReg(MCP, GPIOA, gpio);
     delay(5);
-    if (digitalRead(INT_SHARED) == HIGH) {
-      freeink::PowerManager::armWakeOnPins(1ULL << INT_SHARED, true);
-      freeink::PowerManager::deepSleep();
-    }
+    if (digitalRead(INT_SHARED) == HIGH) sleepAgain();
   }
 }
 
@@ -330,6 +340,9 @@ void begin() {
   Wire.beginTransmission(APDS);
   Wire.write(0xE7);
   Wire.endTransmission();
+  ExtReaderSnub::begin();
+  // Woken only to look at a knob that was deflected at sleep: sleep again.
+  if (ExtReaderSnub::retryWake()) sleepAgain();
   sleepAgainIfPocketed();
 
   for (int i = 0; i < 3 && !mcpReady; ++i) {
@@ -337,7 +350,7 @@ void begin() {
     if (!mcpReady) delay(20);
   }
   if (!mcpReady) {
-    LOG_ERR("EXT", "MCP23017 not answering: only BOOT and PWR work");
+    LOG_ERR("EXT", "MCP23017 not answering: only the snub (if fitted), BOOT and PWR work");
     return;
   }
   uint8_t gpio = 0xFF;
@@ -345,22 +358,25 @@ void begin() {
   LOG_INF("EXT", "MCP23017 keys ready, INT=%d", digitalRead(INT_SHARED));
 }
 
-bool interruptPending() { return mcpReady && digitalRead(INT_SHARED) == LOW; }
+bool interruptPending() { return (mcpReady && digitalRead(INT_SHARED) == LOW) || ExtReaderSnub::active(); }
 
 bool anyKeyHeld() {
+  if (ExtReaderSnub::held()) return true;
   uint8_t gpio = 0xFF;
   return mcpReady && readReg(MCP, GPIOA, gpio) && (~gpio & KEY_MASK) != 0;
 }
 
 uint8_t readKeys() {
-  if (!mcpReady) return 0;
   // The USB host needs a moment to reopen the port after a wake.
   if (!wakeLogged && millis() > 3000) {
     wakeLogged = true;
-    LOG_INF("EXT", "Wake cause %d, ext1 0x%llx, key flags 0x%02X captured 0x%02X",
+    LOG_INF("EXT", "Wake cause %d, ext1 0x%llx (GPIO5 keys 0x20, GPIO4 snub 0x10), key flags 0x%02X captured 0x%02X",
             static_cast<int>(esp_sleep_get_wakeup_cause()),
             static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), wakeFlags, wakeCapture);
   }
+  // Same bit order as the expander keys.
+  const uint8_t snubKeys = ExtReaderSnub::readKeys();
+  if (!mcpReady) return toButtons(snubKeys);
   // The bus stays quiet while nothing is pressed.
   if (level != 0 || interruptPending()) {
     uint8_t flags = 0;
@@ -376,7 +392,7 @@ uint8_t readKeys() {
       }
     }
   }
-  const uint8_t state = level | latched;
+  const uint8_t state = level | latched | snubKeys;
   // Hold a fast tap long enough for InputManager's debounce to accept it.
   if (latched && ++latchedPolls >= 3 && millis() - latchedMs >= 15) latched = 0;
   return toButtons(state);
@@ -479,6 +495,8 @@ bool prepareForSleep() {
   stopApds();
   return pocketReady;
 }
+
+uint64_t armWake() { return armWakeSources(); }
 
 }  // namespace ExtReaderBoard
 

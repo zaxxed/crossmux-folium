@@ -1,7 +1,8 @@
 #pragma once
 
 // Folium hardware on the Waveshare ESP32-S3-ePaper-3.97: rocker removed, five
-// keys on an MCP23017, APDS-9960 and PN532 on the shared I2C bus.
+// keys on an MCP23017, APDS-9960 and PN532 on the shared I2C bus. Optionally the
+// magnetic snub (TMAG5273, ExtReaderSnub.h), whose keys join the expander's.
 // Pin map and rationale: folium/docs/01-hardware.md. Enabled by
 // -DFREEINK_BOARD_EXT_READER=1 on top of the waveshare_epaper_397 target.
 
@@ -25,10 +26,11 @@ constexpr uint8_t CHARGE_CURRENT_300MA = 0x09;  // AXP2101 reg 0x62
 // before the PMIC is touched and before InputManager::begin().
 void begin();
 
-// InputManager button bits (1 << HalGPIO::BTN_*) for the five expander keys.
+// InputManager button bits (1 << HalGPIO::BTN_*) for the five expander keys and
+// the snub.
 uint8_t readKeys();
 
-// True while a key event is waiting on the shared INT line.
+// True while a key event is waiting on the shared INT line, or the snub needs polling.
 bool interruptPending();
 
 // Reads the keys directly, which also releases the latched INT. INT reports
@@ -54,6 +56,9 @@ bool hadSwipe();
 // Switches the APDS-9960 off. True if the device is in a pocket, where a key may
 // stay pressed and sleep must not wait for its release.
 bool prepareForSleep();
+// Last step before deep sleep: arms the snub (if fitted) and returns the ext1
+// wake mask, keys on GPIO5 and the snub on GPIO4.
+uint64_t armWake();
 
 }  // namespace ExtReaderBoard
 

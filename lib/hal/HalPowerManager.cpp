@@ -325,6 +325,7 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
     if (pocketed && digitalRead(ExtReaderBoard::INT_SHARED) == HIGH) break;
     delay(50);
   }
+  wakeMask = ExtReaderBoard::armWake();
 #else
   while (anyHeld()) delay(50);
 #endif
