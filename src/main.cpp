@@ -59,6 +59,7 @@
 #include "activities/util/ConfirmationActivity.h"
 #endif
 #include "activities/settings/LanguageSelectActivity.h"
+#include "activities/settings/SnubCalibrationActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -1101,6 +1102,9 @@ void setup() {
 
   // First serial output only here to avoid timing inconsistencies for power button press duration verification
   LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+#if FOLIUM_V12
+  LOG_INF("MAIN", "Folium 1.2 (CrossMux " CROSSPOINT_VERSION ")");
+#endif
 
   // Apply a switch moved during sleep before the first paint, so the wake
   // screen does not draw in the old night mode and then repaint.
@@ -1158,6 +1162,19 @@ void setup() {
   } else if (HalSystem::isRebootFromPanic()) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+#if FREEINK_BOARD_EXT_READER && FOLIUM_V12
+  } else if (ExtReaderSnub::needsCalibration()) {
+    // First use, a reset, or a new knob: the snub is the only navigation, so it
+    // is calibrated before anything else, then the usual start follows.
+    LOG_INF("SNUB", "Not calibrated: calibration first");
+    activityManager.replaceActivityWith<SnubCalibrationActivity>([requiresOnboarding, onboardingMode] {
+      if (requiresOnboarding) {
+        activityManager.replaceActivityWith<LanguageSelectActivity>(onboardingMode);
+      } else {
+        activityManager.goHome();
+      }
+    });
+#endif
   } else if (postOtaBoot) {
     if (requiresOnboarding) {
       activityManager.replaceActivityWith<LanguageSelectActivity>(onboardingMode);
@@ -1318,6 +1335,12 @@ void loop() {
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
+#if FREEINK_BOARD_EXT_READER && FOLIUM_V12
+  // One Gestures switch drives both; the snub is always on.
+  SETTINGS.swipePageTurn = SETTINGS.gestures;
+  SETTINGS.pocketSleep = SETTINGS.gestures != CrossPointSettings::TILT_OFF;
+  SETTINGS.snubEnabled = 1;
+#endif
 #if FREEINK_BOARD_EXT_READER
   ExtReaderBoard::updateProximity(SETTINGS.pocketSleep, SETTINGS.swipePageTurn && activityManager.isReaderActivity());
   ExtReaderSnub::setEnabled(SETTINGS.snubEnabled != 0);

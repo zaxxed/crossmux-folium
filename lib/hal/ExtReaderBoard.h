@@ -12,6 +12,12 @@
 #define FREEINK_BOARD_EXT_READER 0
 #endif
 
+// Folium 1.2 (env folium12): no MCP23017, PN532 or frontlight. The snub is the
+// navigation; GPIO5 carries only the APDS-9960 INT. Only PWR and BOOT wake it.
+#ifndef FOLIUM_V12
+#define FOLIUM_V12 0
+#endif
+
 #if FREEINK_BOARD_EXT_READER
 
 #include "ExtReaderGesture.h"
@@ -22,6 +28,10 @@ constexpr int8_t INT_SHARED = 5;  // MCP23017 + APDS-9960, open-drain, active-lo
 // Back button: old rocker "Down" pad, board pull-up R31, a push button to GND.
 // It works next to BOOT, which stays Back too. RTC GPIO, so it wakes the reader.
 constexpr int8_t BACK_PIN = 6;
+// Folium 1.2 wake keys: BOOT (low when pressed) and the PWR-key sense line, the
+// drain of a BSS138 that goes high while PWR is held (folium/docs/01-hardware.md §6).
+constexpr int8_t BOOT_PIN = 0;
+constexpr int8_t PWR_SENSE_PIN = 1;
 constexpr uint32_t I2C_HZ = 100000;  // speed the PN532 was proven at
 constexpr uint8_t CHARGE_CURRENT_300MA = 0x09;  // AXP2101 reg 0x62
 
@@ -59,8 +69,10 @@ bool hadSwipe();
 // Switches the APDS-9960 off. True if the device is in a pocket, where a key may
 // stay pressed and sleep must not wait for its release.
 bool prepareForSleep();
-// Last step before deep sleep: arms the snub (if fitted) and returns the ext1
-// wake mask, keys on GPIO5 and the snub on GPIO4.
+// Last step before deep sleep: returns the ext1 wake mask (all wake on low).
+// Folium 1.x: keys on GPIO5, Back on GPIO6, the snub on GPIO4 (armed here).
+// Folium 1.2: BOOT only, plus an ext0 wake on the PWR sense line, armed here;
+// the snub sensor is put to sleep.
 uint64_t armWake();
 
 }  // namespace ExtReaderBoard

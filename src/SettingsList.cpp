@@ -244,7 +244,13 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));
-#if FREEINK_BOARD_EXT_READER
+#if FREEINK_BOARD_EXT_READER && FOLIUM_V12
+  // The snub is 1.2's only navigation, so it has no off switch.
+  emit(SettingInfo::Enum(StrId::STR_GESTURES, &CrossPointSettings::gestures,
+                         {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "gestures",
+                         StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Action(StrId::STR_SNUB_CALIBRATE, SettingAction::SnubCalibration, StrId::STR_CAT_CONTROLS));
+#elif FREEINK_BOARD_EXT_READER
   emit(SettingInfo::Enum(StrId::STR_SWIPE_PAGE_TURN, &CrossPointSettings::swipePageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "swipePageTurn",
                          StrId::STR_CAT_CONTROLS));

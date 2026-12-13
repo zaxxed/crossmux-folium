@@ -583,6 +583,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t pocketSleep = 1;
   // Magnetic snub keys and wake (lib/hal/ExtReaderSnub.h). Calibrated from Controls.
   uint8_t snubEnabled = 1;
+  // Folium 1.2: one switch for the APDS-9960, off by default: off, or on with hand
+  // swipes turning pages (normal or inverted) and the pocket check. It sets
+  // swipePageTurn and pocketSleep, which 1.2 doesn't show.
+  uint8_t gestures = TILT_OFF;
 #endif
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;

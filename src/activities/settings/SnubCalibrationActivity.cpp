@@ -100,12 +100,22 @@ void SnubCalibrationActivity::loop() {
   const CalStep step = ExtReaderSnub::calibrationStep();
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     ExtReaderSnub::calibrationCancel();
-    finish();
+    if (onDone_ && step != CalStep::Done) {
+      start();  // first run: nothing to go back to
+    } else if (onDone_) {
+      onDone_();
+    } else {
+      finish();
+    }
     return;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (step == CalStep::Done) {
-      finish();
+      if (onDone_) {
+        onDone_();
+      } else {
+        finish();
+      }
     } else if (step == CalStep::Failed && shown_.error != CalError::NoSensor) {
       start();
     }
@@ -168,7 +178,9 @@ void SnubCalibrationActivity::render(RenderLock&&) {
   UITheme::drawCenteredWrappedText(renderer, Rect{textBounds.x, y, textBounds.width, 3 * lineHeight}, UI_10_FONT_ID,
                                    detail, 3, true, EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::TOP);
 
-  const char* back = step != 0 ? tr(STR_CANCEL) : tr(STR_BACK);
+  const char* back = onDone_ ? (shown_.step == CalStep::Done ? "" : tr(STR_RETRY))
+                     : step != 0 ? tr(STR_CANCEL)
+                                 : tr(STR_BACK);
   const char* confirm = shown_.step == CalStep::Done                                               ? tr(STR_DONE)
                         : shown_.step == CalStep::Failed && shown_.error != CalError::NoSensor ? tr(STR_RETRY)
                                                                                                 : "";

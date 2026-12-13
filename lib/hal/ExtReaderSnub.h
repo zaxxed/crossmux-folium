@@ -47,6 +47,15 @@ bool held();
 // checks again, see retryWake()).
 uint64_t armForSleep();
 
+// Folium 1.2: the snub doesn't wake the reader. Keeps the rest field for the
+// next wake and puts the sensor to sleep (5 nA).
+void parkForSleep();
+
+// The sensor is there but the snub is off because it has no calibration, or the
+// rest field moved since it was calibrated. Folium 1.2 then opens the
+// calibration at boot, before anything else: the snub is its only navigation.
+bool needsCalibration();
+
 // After the 20 s timer wake that armForSleep() set: true if the reader should go
 // straight back to sleep (it was woken only to re-check the knob).
 bool retryWake();

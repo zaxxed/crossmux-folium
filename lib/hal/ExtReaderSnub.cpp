@@ -212,7 +212,8 @@ bool begin() {
     return false;
   }
   const auto cause = esp_sleep_get_wakeup_cause();
-  if ((cause == ESP_SLEEP_WAKEUP_EXT1 || cause == ESP_SLEEP_WAKEUP_TIMER) && rtcRestValid) {
+  if ((cause == ESP_SLEEP_WAKEUP_EXT1 || cause == ESP_SLEEP_WAKEUP_EXT0 || cause == ESP_SLEEP_WAKEUP_TIMER) &&
+      rtcRestValid) {
     nav.setRest(rtcRest);  // the knob may still be deflected now
   } else {
     captureRest();
@@ -310,6 +311,18 @@ uint64_t armForSleep() {
   LOG_INF("SNUB", "Knob deflected at sleep: retry in 20 s");
   return 0;
 }
+
+void parkForSleep() {
+  rtcRetry = false;
+  if (ready) {
+    rtcRest = nav.rest();
+    rtcRestValid = true;
+  }
+  if (found) tmag.sleep();
+  armed = false;
+}
+
+bool needsCalibration() { return found && !ready; }
 
 bool retryWake() { return rtcRetry && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }
 

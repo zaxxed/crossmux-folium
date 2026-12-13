@@ -6,6 +6,7 @@
 #include <Logging.h>
 #include <PowerManager.h>
 #include <Wire.h>
+#include <driver/rtc_io.h>
 #include <esp_sleep.h>
 
 #include "ExtReaderSnub.h"
@@ -136,6 +137,10 @@ uint8_t toButtons(const uint8_t pins) {
 enum class ApdsMode : uint8_t { Off, Light, Pocket, Swipes };
 
 RTC_DATA_ATTR bool pocketGuard = false;  // check for a pocket before a key wake boots
+// Folium 1.2: a wake key was held at sleep (squeezed in a pocket), so it was left
+// out of the wake sources and a timer looks again in 20 s.
+RTC_DATA_ATTR bool keyRetry = false;
+constexpr uint64_t KEY_RETRY_US = 20ULL * 1000 * 1000;
 
 bool apdsPresent = false;
 ApdsMode apdsMode = ApdsMode::Off;
@@ -279,6 +284,38 @@ void pollSwipe(const unsigned long now) {
 
 bool backPressed() { return digitalRead(BACK_PIN) == LOW; }
 
+#if FOLIUM_V12
+bool bootPressed() { return digitalRead(BOOT_PIN) == LOW; }
+bool pwrPressed() { return digitalRead(PWR_SENSE_PIN) == HIGH; }
+
+// Only the side keys wake Folium 1.2: BOOT on ext1 (low), PWR on ext0 (its sense
+// line goes high). Nothing on the face or the APDS-9960 does, so a pocket can't
+// wake it. A key held at sleep (squeezed in a pocket) would wake it at once, so it
+// is left out and a timer looks again in 20 s.
+uint64_t armWakeSources() {
+  ExtReaderSnub::parkForSleep();
+  keyRetry = false;
+  const bool bootHeld = bootPressed();
+  const bool pwrHeld = pwrPressed();
+  if (!pwrHeld) {
+    // The BSS138 drives the line both ways, so no pull in the RTC domain.
+    rtc_gpio_pullup_dis(static_cast<gpio_num_t>(PWR_SENSE_PIN));
+    rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(PWR_SENSE_PIN));
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+    esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(PWR_SENSE_PIN), 1);
+  }
+  if (bootHeld || pwrHeld) {
+    keyRetry = true;
+    esp_sleep_enable_timer_wakeup(KEY_RETRY_US);
+    LOG_INF("EXT", "Wake key held at sleep (BOOT %d, PWR %d): retry in 20 s", bootHeld, pwrHeld);
+  }
+  return bootHeld ? 0 : 1ULL << BOOT_PIN;
+}
+
+// Woken only by the timer above: sleep again unless a key is still held, in
+// which case the next attempt leaves it out again.
+bool retryWake() { return keyRetry && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }
+#else
 // Keys (GPIO5), the Back button (GPIO6) and, when fitted, the snub (GPIO4).
 // Arms the snub's wake-up-and-sleep mode, or a 20 s re-check if the knob is
 // deflected. A Back button held down (in a pocket) stays out of the ANY_LOW
@@ -287,6 +324,9 @@ uint64_t armWakeSources() {
   const uint64_t back = backPressed() ? 0 : 1ULL << BACK_PIN;
   return (1ULL << INT_SHARED) | back | ExtReaderSnub::armForSleep();
 }
+
+bool retryWake() { return ExtReaderSnub::retryWake(); }
+#endif
 
 [[noreturn]] void sleepAgain() {
   freeink::PowerManager::armWakeOnPins(armWakeSources(), true);
@@ -298,7 +338,7 @@ uint64_t armWakeSources() {
 void sleepAgainIfPocketed() {
   if (!pocketGuard) return;
   const auto cause = esp_sleep_get_wakeup_cause();
-  if (cause != ESP_SLEEP_WAKEUP_EXT1 && cause != ESP_SLEEP_WAKEUP_TIMER) return;
+  if (cause != ESP_SLEEP_WAKEUP_EXT1 && cause != ESP_SLEEP_WAKEUP_EXT0 && cause != ESP_SLEEP_WAKEUP_TIMER) return;
   if (!startApds(ApdsMode::Pocket)) return;
   delay(250);
   uint8_t proximity = 0;
@@ -306,6 +346,10 @@ void sleepAgainIfPocketed() {
   sampleLight();
   stopApds();
   if (!read || !lightValid || !ExtReaderGesture::looksPocketed(proximity, clear)) return;
+#if FOLIUM_V12
+  // No expander; a key still squeezed is left out of the wake sources.
+  sleepAgain();
+#endif
   // INT reports changes, so reading the keys releases it even with one held.
   // Without the expander (snub-only build) there is nothing to read.
   for (int i = 0; i < 10; ++i) {
@@ -340,8 +384,14 @@ void begin() {
   Wire.setTimeOut(50);
   pinMode(INT_SHARED, INPUT_PULLUP);
   pinMode(BACK_PIN, INPUT_PULLUP);
-
+#if FOLIUM_V12
+  pinMode(PWR_SENSE_PIN, INPUT);  // driven by the board's BSS138
+  if (rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(PWR_SENSE_PIN))) {
+    rtc_gpio_deinit(static_cast<gpio_num_t>(PWR_SENSE_PIN));  // ext0 left it in the RTC domain
+  }
+#else
   quietNfc();
+#endif
   readReg(MCP, INTFA, wakeFlags);
   readReg(MCP, INTCAPA, wakeCapture);
   // APDS-9960 off, interrupts cleared: it shares INT with the keys.
@@ -350,9 +400,14 @@ void begin() {
   Wire.write(0xE7);
   Wire.endTransmission();
   ExtReaderSnub::begin();
-  // Woken only to look at a knob that was deflected at sleep: sleep again.
-  if (ExtReaderSnub::retryWake()) sleepAgain();
+  // Woken only to look again at a knob or key that was held at sleep: sleep again.
+  if (retryWake()) sleepAgain();
   sleepAgainIfPocketed();
+#if FOLIUM_V12
+  LOG_INF("EXT", "Folium 1.2: snub %s, APDS-9960 %s, Back on GPIO6 and BOOT; wake on PWR and BOOT only",
+          ExtReaderSnub::present() ? "found" : "missing", apdsPresent ? "found" : "missing");
+  return;
+#endif
 
   for (int i = 0; i < 3 && !mcpReady; ++i) {
     mcpReady = setupMcp();
@@ -373,6 +428,9 @@ bool interruptPending() {
 
 bool anyKeyHeld() {
   if (backPressed() || ExtReaderSnub::held()) return true;
+#if FOLIUM_V12
+  if (bootPressed() || pwrPressed()) return true;
+#endif
   uint8_t gpio = 0xFF;
   return mcpReady && readReg(MCP, GPIOA, gpio) && (~gpio & KEY_MASK) != 0;
 }
