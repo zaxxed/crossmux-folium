@@ -1361,8 +1361,37 @@ void loop() {
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
       }
+#if FREEINK_BOARD_EXT_READER
+      // Snub calibration from a computer (folium/firmware/reader/tools/snub_cal.py),
+      // the same steps and NVS result as Settings > Controls > Calibrate Snub.
+      else if (cmd == "SNUBCAL") {
+        ExtReaderSnub::calibrationStart();
+      } else if (cmd == "SNUBCANCEL") {
+        ExtReaderSnub::calibrationCancel();
+        logSerial.printf("SNUBCAL:Idle\n");
+      }
+#endif
     }
   }
+
+#if FREEINK_BOARD_EXT_READER
+  {
+    // Runs whether or not the Settings screen is open; it returns at once when
+    // no calibration is running. Each step change goes out on serial.
+    ExtReaderSnub::calibrationPoll();
+    static auto lastStep = ExtReaderSnub::CalStep::Idle;
+    static uint8_t lastPhase = 0;
+    const auto step = ExtReaderSnub::calibrationStep();
+    const uint8_t phase = ExtReaderSnub::calibrationPhase();
+    if (step != lastStep || phase != lastPhase) {
+      static const char* const names[] = {"Idle", "Rest", "Right", "Up", "Press", "Done", "Failed"};
+      logSerial.printf("SNUBCAL:%s:%u:%u\n", names[static_cast<uint8_t>(step)], phase,
+                       static_cast<unsigned>(ExtReaderSnub::calibrationError()));
+      lastStep = step;
+      lastPhase = phase;
+    }
+  }
+#endif
 
   // Check for any real user activity (button, touch, or tilt).
   static unsigned long lastActivityTime = millis();

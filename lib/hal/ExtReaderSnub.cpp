@@ -158,7 +158,7 @@ bool loadConfig() {
 }
 
 // Rest field at a cold boot. A thumb on the knob would make it wrong, so a
-// reading far from the stored one keeps the stored one.
+// reading far from the stored one leaves the snub off until it is calibrated.
 void captureRest() {
   snub::Vec3 stored;
   bool haveStored = false;
@@ -177,8 +177,12 @@ void captureRest() {
     const auto& c = nav.config();
     const float dx = now.x - stored.x, dy = now.y - stored.y, dz = now.z - stored.z;
     if (sqrtf(dx * dx + dy * dy) > c.dirOn || fabsf(dz) > c.pressOn) {
-      LOG_INF("SNUB", "Knob touched at boot? Field %.1f %.1f %.1f mT, using the stored rest", now.x, now.y, now.z);
-      nav.setRest(stored);
+      // A thumb on the knob, or a new knob or housing. Either way the stored
+      // rest would read as a held key and scroll for ever, so the snub stays
+      // off this boot: the other keys still reach Calibrate Snub.
+      LOG_ERR("SNUB", "Rest field moved: %.1f %.1f %.1f mT, stored %.1f %.1f %.1f. Knob touched at boot or new housing:"
+                      " Settings > Controls > Calibrate Snub",
+              now.x, now.y, now.z, stored.x, stored.y, stored.z);
       return;
     }
     if (fabsf(dx) < REST_SAVE_MT && fabsf(dy) < REST_SAVE_MT && fabsf(dz) < REST_SAVE_MT) {
