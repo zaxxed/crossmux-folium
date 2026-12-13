@@ -288,6 +288,31 @@ bool backPressed() { return digitalRead(BACK_PIN) == LOW; }
 bool bootPressed() { return digitalRead(BOOT_PIN) == LOW; }
 bool pwrPressed() { return digitalRead(PWR_SENSE_PIN) == HIGH; }
 
+bool bootDown = false;
+bool bootHeld = false;  // this press became a hold: no Back on release
+bool bootHoldPending = false;
+uint32_t bootDownMs = 0;
+uint32_t bootTapUntil = 0;
+constexpr uint32_t BOOT_TAP_MS = 60;  // long enough for InputManager's debounce
+
+// Back bit while a short BOOT press is being reported, after its release.
+uint8_t bootKey() {
+  const bool pressed = bootPressed();
+  const uint32_t now = millis();
+  if (pressed && !bootDown) {
+    bootDown = true;
+    bootHeld = false;
+    bootDownMs = now;
+  } else if (pressed && !bootHeld && now - bootDownMs >= BOOT_HOLD_MS) {
+    bootHeld = true;
+    bootHoldPending = true;
+  } else if (!pressed && bootDown) {
+    bootDown = false;
+    if (!bootHeld) bootTapUntil = now + BOOT_TAP_MS;
+  }
+  return static_cast<int32_t>(bootTapUntil - now) > 0 ? static_cast<uint8_t>(1u << HalGPIO::BTN_BACK) : 0;
+}
+
 // Only the side keys wake Folium 1.2: BOOT on ext1 (low), PWR on ext0 (its sense
 // line goes high). Nothing on the face or the APDS-9960 does, so a pocket can't
 // wake it. A key held at sleep (squeezed in a pocket) would wake it at once, so it
@@ -369,6 +394,14 @@ bool setupMcp() {
 
 }  // namespace
 
+#if FOLIUM_V12
+bool takeBootHold() {
+  const bool hold = bootHoldPending;
+  bootHoldPending = false;
+  return hold;
+}
+#endif
+
 void begin() {
   // Rocker pins now carry PN532 IRQ or snub INT (4), the shared INT (5) and a
   // Back button (6). BOOT stays Back as well.
@@ -385,6 +418,11 @@ void begin() {
   pinMode(INT_SHARED, INPUT_PULLUP);
   pinMode(BACK_PIN, INPUT_PULLUP);
 #if FOLIUM_V12
+  // BOOT is read here (Back on a short press, a hold toggles gestures), not by
+  // InputManager. A press that woke the reader is ignored until it is released.
+  board.input.back = BoardConfig::PIN_UNASSIGNED;
+  pinMode(BOOT_PIN, INPUT_PULLUP);
+  bootDown = bootHeld = bootPressed();
   pinMode(PWR_SENSE_PIN, INPUT);  // driven by the board's BSS138
   if (rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(PWR_SENSE_PIN))) {
     rtc_gpio_deinit(static_cast<gpio_num_t>(PWR_SENSE_PIN));  // ext0 left it in the RTC domain
@@ -404,7 +442,7 @@ void begin() {
   if (retryWake()) sleepAgain();
   sleepAgainIfPocketed();
 #if FOLIUM_V12
-  LOG_INF("EXT", "Folium 1.2: snub %s, APDS-9960 %s, Back on GPIO6 and BOOT; wake on PWR and BOOT only",
+  LOG_INF("EXT", "Folium 1.2: snub %s, APDS-9960 %s, Back on GPIO6 and BOOT (hold: gestures); wake on PWR and BOOT only",
           ExtReaderSnub::present() ? "found" : "missing", apdsPresent ? "found" : "missing");
   return;
 #endif
@@ -423,6 +461,9 @@ void begin() {
 }
 
 bool interruptPending() {
+#if FOLIUM_V12
+  if (bootDown || bootPressed() || static_cast<int32_t>(bootTapUntil - millis()) > 0) return true;
+#endif
   return (mcpReady && digitalRead(INT_SHARED) == LOW) || backPressed() || ExtReaderSnub::active();
 }
 
@@ -445,7 +486,10 @@ uint8_t readKeys() {
             static_cast<int>(esp_sleep_get_wakeup_cause()),
             static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), wakeFlags, wakeCapture);
   }
-  const uint8_t back = backPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_BACK) : 0;
+  uint8_t back = backPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_BACK) : 0;
+#if FOLIUM_V12
+  back |= bootKey();
+#endif
   // Same bit order as the expander keys.
   const uint8_t snubKeys = ExtReaderSnub::readKeys();
   if (!mcpReady) return toButtons(snubKeys) | back;

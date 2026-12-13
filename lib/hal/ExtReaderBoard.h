@@ -46,6 +46,13 @@ uint8_t readKeys();
 // True while a key event is waiting on the shared INT line, or the snub needs polling.
 bool interruptPending();
 
+#if FOLIUM_V12
+// BOOT: a short press is Back (on release); held BOOT_HOLD_MS it is a hold instead,
+// reported once here. Folium 1.2 turns gestures on or off with it.
+constexpr uint32_t BOOT_HOLD_MS = 1000;
+bool takeBootHold();
+#endif
+
 // Reads the keys directly, which also releases the latched INT. INT reports
 // changes, so a key still held at sleep entry would wake the device on release.
 bool anyKeyHeld();

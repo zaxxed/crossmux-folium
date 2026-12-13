@@ -1336,9 +1336,27 @@ void loop() {
   handleSlideSwitch();
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
 #if FREEINK_BOARD_EXT_READER && FOLIUM_V12
-  // One Gestures switch drives both; the snub is always on.
+  // Hold BOOT 1 s: gesture swipes on or off, the same switch as Settings > Controls >
+  // Gestures. Pocket sleep and the snub are always on.
+  if (ExtReaderBoard::takeBootHold()) {
+    static uint8_t lastOn = CrossPointSettings::TILT_NORMAL;
+    if (SETTINGS.gestures != CrossPointSettings::TILT_OFF) {
+      lastOn = SETTINGS.gestures;
+      SETTINGS.gestures = CrossPointSettings::TILT_OFF;
+    } else {
+      SETTINGS.gestures = lastOn;
+    }
+    SETTINGS.saveToFile();
+    LOG_INF("EXT", "BOOT held: gestures %s", SETTINGS.gestures ? "on" : "off");
+    {
+      RenderLock lock;
+      GUI.drawPopup(renderer, SETTINGS.gestures ? tr(STR_GESTURES_ON) : tr(STR_GESTURES_OFF));
+    }
+    delay(700);
+    activityManager.requestUpdate();
+  }
   SETTINGS.swipePageTurn = SETTINGS.gestures;
-  SETTINGS.pocketSleep = SETTINGS.gestures != CrossPointSettings::TILT_OFF;
+  SETTINGS.pocketSleep = 1;
   SETTINGS.snubEnabled = 1;
 #endif
 #if FREEINK_BOARD_EXT_READER
