@@ -404,7 +404,8 @@ bool takeBootHold() {
 
 void begin() {
   // Rocker pins now carry PN532 IRQ or snub INT (4), the shared INT (5) and a
-  // Back button (6). BOOT stays Back as well.
+  // Back button (6); in env folium12_back4, Back (4), snub INT (5) and APDS INT
+  // (6). BOOT stays Back as well.
   auto& board = BoardConfig::ACTIVE;
   board.inputStyle = BoardConfig::InputStyle::DigitalButtons;
   board.input.confirm = BoardConfig::PIN_UNASSIGNED;
@@ -442,8 +443,10 @@ void begin() {
   if (retryWake()) sleepAgain();
   sleepAgainIfPocketed();
 #if FOLIUM_V12
-  LOG_INF("EXT", "Folium 1.2: snub %s, APDS-9960 %s, Back on GPIO6 and BOOT (hold: gestures); wake on PWR and BOOT only",
-          ExtReaderSnub::present() ? "found" : "missing", apdsPresent ? "found" : "missing");
+  LOG_INF("EXT", "Folium 1.2: snub %s (INT GPIO%d), APDS-9960 %s (INT GPIO%d), Back on GPIO%d and BOOT (hold: gestures); "
+          "wake on PWR and BOOT only",
+          ExtReaderSnub::present() ? "found" : "missing", ExtReaderSnub::INT_PIN, apdsPresent ? "found" : "missing",
+          INT_SHARED, BACK_PIN);
   return;
 #endif
 
@@ -481,10 +484,11 @@ uint8_t readKeys() {
   if (!wakeLogged && millis() > 3000) {
     wakeLogged = true;
     LOG_INF("EXT",
-            "Wake cause %d, ext1 0x%llx (GPIO5 keys 0x20, GPIO4 snub 0x10, GPIO6 Back 0x40), key flags 0x%02X "
+            "Wake cause %d, ext1 0x%llx (GPIO%d keys/APDS 0x%x, GPIO%d snub 0x%x, GPIO%d Back 0x%x), key flags 0x%02X "
             "captured 0x%02X",
             static_cast<int>(esp_sleep_get_wakeup_cause()),
-            static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), wakeFlags, wakeCapture);
+            static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()), INT_SHARED, 1u << INT_SHARED,
+            ExtReaderSnub::INT_PIN, 1u << ExtReaderSnub::INT_PIN, BACK_PIN, 1u << BACK_PIN, wakeFlags, wakeCapture);
   }
   uint8_t back = backPressed() ? static_cast<uint8_t>(1u << HalGPIO::BTN_BACK) : 0;
 #if FOLIUM_V12

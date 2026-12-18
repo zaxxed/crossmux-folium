@@ -15,12 +15,24 @@
 
 #include <cstdint>
 
+#ifndef FOLIUM_V12
+#define FOLIUM_V12 0
+#endif
+#ifndef FOLIUM_V12_BACK4
+#define FOLIUM_V12_BACK4 0
+#endif
+
 namespace ExtReaderSnub {
 
-// TMAG5273 INT, open-drain, active-low. Old rocker "Up" pad, the PN532 IRQ wire
-// (no PN532 in the snub build), board pull-up R5. RTC GPIO, so it wakes from
-// deep sleep.
+// TMAG5273 INT, open-drain, active-low. RTC GPIO, so it wakes from deep sleep.
+#if FOLIUM_V12 && FOLIUM_V12_BACK4
+// Folium 1.2, env folium12_back4: old rocker "Fn" pad, board pull-up R67.
+constexpr int8_t INT_PIN = 5;
+#else
+// Old rocker "Up" pad, the PN532 IRQ wire (no PN532 in the snub build), board
+// pull-up R5.
 constexpr int8_t INT_PIN = 4;
+#endif
 
 // Probes the sensor, loads the calibration and sets the rest field. Wire must
 // be up. False if there is no sensor or no calibration (snub off).

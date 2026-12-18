@@ -14,8 +14,15 @@
 
 // Folium 1.2 (env folium12): no MCP23017, PN532 or frontlight. The snub is the
 // navigation; GPIO5 carries only the APDS-9960 INT. Only PWR and BOOT wake it.
+// The old rocker pads are wired one of two ways, one build for each:
+//   folium12        GPIO4 TMAG5273 INT, GPIO5 APDS-9960 INT, GPIO6 Back
+//   folium12_back4  GPIO4 Back, GPIO5 TMAG5273 INT, GPIO6 APDS-9960 INT
+//                   (FOLIUM_V12_BACK4=1, the board wired 2026-12-15)
 #ifndef FOLIUM_V12
 #define FOLIUM_V12 0
+#endif
+#ifndef FOLIUM_V12_BACK4
+#define FOLIUM_V12_BACK4 0
 #endif
 
 #if FREEINK_BOARD_EXT_READER
@@ -24,10 +31,16 @@
 
 namespace ExtReaderBoard {
 
+#if FOLIUM_V12 && FOLIUM_V12_BACK4
+constexpr int8_t INT_SHARED = 6;  // APDS-9960 only (old rocker "Down" pad, pull-up R31)
+// Back button: old rocker "Up" pad, board pull-up R5, a push button to GND.
+constexpr int8_t BACK_PIN = 4;
+#else
 constexpr int8_t INT_SHARED = 5;  // MCP23017 + APDS-9960, open-drain, active-low, RTC GPIO
 // Back button: old rocker "Down" pad, board pull-up R31, a push button to GND.
 // It works next to BOOT, which stays Back too. RTC GPIO, so it wakes the reader.
 constexpr int8_t BACK_PIN = 6;
+#endif
 // Folium 1.2 wake keys: BOOT (low when pressed) and the PWR-key sense line, the
 // drain of a BSS138 that goes high while PWR is held (folium/docs/01-hardware.md §6).
 constexpr int8_t BOOT_PIN = 0;
@@ -40,7 +53,7 @@ constexpr uint8_t CHARGE_CURRENT_300MA = 0x09;  // AXP2101 reg 0x62
 void begin();
 
 // InputManager button bits (1 << HalGPIO::BTN_*) for the five expander keys,
-// the snub and the GPIO6 Back button.
+// the snub and the Back button (BACK_PIN).
 uint8_t readKeys();
 
 // True while a key event is waiting on the shared INT line, or the snub needs polling.
