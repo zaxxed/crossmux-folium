@@ -46,6 +46,7 @@ constexpr unsigned long DIAL_PRESS_MS = 50;
 constexpr unsigned long DIAL_GAP_MS = 40;
 constexpr int DIAL_QUEUE = 4;  // steps owed at most: a fast spin doesn't run on
 uint8_t dialMode = 0;
+uint8_t dialSpeed = 0;
 int dialOwed = 0;  // + = Down
 uint8_t dialKey = 0;
 unsigned long dialUntil = 0;
@@ -295,7 +296,7 @@ uint8_t readKeys() {
   }
   snub::Navigator::Turn turn;
   if (nav.takeTurn(turn)) {
-    LOG_INF("SNUB", "Dial turn: %.0f deg, %+d steps, lateral %.2f to %.2f mT at the steps", turn.degrees, turn.steps,
+    LOG_INF("SNUB", "Dial turn: %.0f deg, %+d steps, lateral %.2f to %.2f mT while circling", turn.degrees, turn.steps,
             turn.rMin, turn.rMax);
   }
   const uint8_t dial = dialPress(now);
@@ -332,12 +333,15 @@ bool held() {
   return nav.key() != snub::NONE || dialKey != 0;
 }
 
-void setDial(const uint8_t mode) {
-  if (mode == dialMode) return;
+void setDial(const uint8_t mode, const uint8_t speed) {
+  if (mode == dialMode && speed == dialSpeed) return;
   dialMode = mode;
+  dialSpeed = speed;
+  const int step = speed == 2 ? 360 : speed == 1 ? 270 : 180;
+  nav.setDialStep(static_cast<float>(step));
   nav.setDial(mode != 0);
   dialClear();
-  LOG_INF("SNUB", "Dial %s", mode == 0 ? "off" : mode == 1 ? "on" : "on, inverted");
+  LOG_INF("SNUB", "Dial %s, %d deg a step", mode == 0 ? "off" : mode == 1 ? "on" : "on, inverted", step);
 }
 
 uint64_t armForSleep() {

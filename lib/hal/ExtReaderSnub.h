@@ -45,9 +45,10 @@ bool present();
 void setEnabled(bool enabled);
 
 // Dial (Settings > Controls > Snub Dial): circling the tilted knob scrolls, one
-// Down press per 45 degrees clockwise and one Up press anticlockwise (swapped
-// when inverted). 0 off, 1 normal, 2 inverted.
-void setDial(uint8_t mode);
+// Down press per step clockwise and one Up press anticlockwise (swapped when
+// inverted). mode: 0 off, 1 normal, 2 inverted. speed, the turn for one step:
+// 0 fast (180 degrees), 1 medium (270), 2 slow (360).
+void setDial(uint8_t mode, uint8_t speed);
 
 // Keys held now, in expander bit order (bit 0..4 = Right, Select, Left, Up,
 // Down). Polls the sensor while the knob is in use; otherwise only checks INT.

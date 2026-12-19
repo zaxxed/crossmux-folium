@@ -1362,7 +1362,7 @@ void loop() {
 #if FREEINK_BOARD_EXT_READER
   ExtReaderBoard::updateProximity(SETTINGS.pocketSleep, SETTINGS.swipePageTurn && activityManager.isReaderActivity());
   ExtReaderSnub::setEnabled(SETTINGS.snubEnabled != 0);
-  ExtReaderSnub::setDial(SETTINGS.snubDial);
+  ExtReaderSnub::setDial(SETTINGS.snubDial, SETTINGS.snubDialSpeed);
 #endif
   halClock.update();
 

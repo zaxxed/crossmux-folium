@@ -590,6 +590,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Circling the tilted snub scrolls, like a click wheel: off, normal (clockwise =
   // Down / next) or inverted. Off by default: plain tilts wait 150 ms while it is on.
   uint8_t snubDial = TILT_OFF;
+  // How far to circle for one step: half, three quarters or a full turn.
+  enum SNUB_DIAL_SPEED { SNUB_DIAL_FAST = 0, SNUB_DIAL_MEDIUM = 1, SNUB_DIAL_SLOW = 2 };
+  uint8_t snubDialSpeed = SNUB_DIAL_MEDIUM;
 #endif
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;

@@ -15,11 +15,12 @@
 // long-press and repeat handling applies unchanged.
 //
 // Dial (setDial): keep the knob tilted and roll the thumb round its rim, and
-// the tilt direction sweeps round like a click wheel. Every 45 degrees is one
-// step (takeSteps(), + = clockwise seen from the face). A plain tilt then has
-// to stay put for DIAL_WAIT samples before it counts as a key, so that the
-// start of a circle doesn't fire Right, Left, Up or Down first. The dial is off
-// by default and is not part of Config, which is stored as raw bytes in NVS.
+// the tilt direction sweeps round like a click wheel. Every half turn
+// (setDialStep) is one step (takeSteps(), + = clockwise seen from the face); from 45 degrees on it
+// counts as circling, and no key fires until the knob is let go. A plain tilt
+// then has to stay put for DIAL_WAIT samples before it counts as a key, so that
+// the start of a circle doesn't fire Right, Left, Up or Down first. The dial is
+// off by default and is not part of Config, which is stored as raw bytes in NVS.
 
 #include <math.h>
 #include <stdint.h>
@@ -160,8 +161,8 @@ class Navigator {
     stopDial();
   }
 
-  // Dial: one step per DIAL_STEP of rotation while the knob stays tilted.
-  static constexpr float DIAL_STEP = 0.7854f;   // 45 degrees: 8 steps a turn
+  // Dial: one step per dialStep_ of rotation while the knob stays tilted.
+  static constexpr float DIAL_START = 0.7854f;  // 45 degrees: from here it is a circle, not a tilt
   static constexpr float DIAL_STILL = 0.35f;    // 20 degrees: more than this and a tilt isn't a key
   static constexpr uint8_t DIAL_WAIT = 15;      // samples (150 ms) a tilt must stay put to be a key
   void setDial(bool on) {
@@ -171,6 +172,14 @@ class Navigator {
     steps_ = 0;
   }
   bool dial() const { return dial_; }
+  // Rotation for one step, degrees: 180 is 2 steps a turn. At least DIAL_START.
+  void setDialStep(float degrees) {
+    const float step = fmaxf(degrees / 57.29578f, DIAL_START);
+    if (step == dialStep_) return;
+    dialStep_ = step;
+    stopDial();
+    steps_ = 0;
+  }
   // Steps since the last call, + = clockwise.
   int takeSteps() {
     const int s = steps_;
@@ -182,8 +191,7 @@ class Navigator {
   // Angle of the last sample, degrees, 0 = Right, 90 = Up.
   float angle() const { return atan2f(v_, u_) * 57.29578f; }
   // One circle, for logging and tuning: how far it turned, the steps it gave and
-  // the lateral field at its steps, one every 45 degrees (an even membrane keeps
-  // rMin close to rMax).
+  // the lateral field every 45 degrees (an even membrane keeps rMin close to rMax).
   struct Turn {
     float degrees = 0;
     int steps = 0;
@@ -283,6 +291,7 @@ class Navigator {
       lastAngle_ = atan2f(v_, u_);
       acc_ = 0;
       sweep_ = 0;
+      mark_ = 0;
       candAngle_ = 0;
       turn_ = Turn();
       return;
@@ -299,21 +308,20 @@ class Navigator {
     acc_ += d;
     sweep_ += d;
     turn_.degrees += d * 57.29578f;
-    const int before = turn_.steps;
     // Angles grow anticlockwise (Right to Up), so clockwise is a falling angle.
-    while (acc_ <= -DIAL_STEP) {
-      acc_ += DIAL_STEP;
+    while (acc_ <= -dialStep_) {
+      acc_ += dialStep_;
       ++steps_;
       ++turn_.steps;
-      turning_ = true;
     }
-    while (acc_ >= DIAL_STEP) {
-      acc_ -= DIAL_STEP;
+    while (acc_ >= dialStep_) {
+      acc_ -= dialStep_;
       --steps_;
       --turn_.steps;
-      turning_ = true;
     }
-    if (turn_.steps != before) {
+    if (fabsf(sweep_ - mark_) >= DIAL_START) {
+      mark_ = sweep_;
+      turning_ = true;
       if (turn_.rMax == 0 || r_ < turn_.rMin) turn_.rMin = r_;
       if (r_ > turn_.rMax) turn_.rMax = r_;
     }
@@ -345,12 +353,14 @@ class Navigator {
   float u_ = 0, v_ = 0, p_ = 0, r_ = 0;
   // Dial
   bool dial_ = false;
+  float dialStep_ = 3.14159265f;  // radians a step
   bool tracking_ = false;  // tilted past dirOn, following the angle
-  bool turning_ = false;   // a step has fired in this tilt
+  bool turning_ = false;   // circled past DIAL_START in this tilt
   bool turnDone_ = false;
   float lastAngle_ = 0;    // radians
   float acc_ = 0;          // rotation not yet given out as steps
   float sweep_ = 0;        // rotation since the tilt began
+  float mark_ = 0;         // sweep_ at the last DIAL_START mark
   float candAngle_ = 0;    // sweep_ when the current key candidate began
   int steps_ = 0;
   Turn turn_;

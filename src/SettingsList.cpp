@@ -252,6 +252,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_SNUB_DIAL, &CrossPointSettings::snubDial,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "snubDial",
                          StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_SNUB_DIAL_SPEED, &CrossPointSettings::snubDialSpeed,
+                         {StrId::STR_SNUB_DIAL_FAST, StrId::STR_SNUB_DIAL_MEDIUM, StrId::STR_SNUB_DIAL_SLOW},
+                         "snubDialSpeed", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Action(StrId::STR_SNUB_CALIBRATE, SettingAction::SnubCalibration, StrId::STR_CAT_CONTROLS));
 #elif FREEINK_BOARD_EXT_READER
   emit(SettingInfo::Enum(StrId::STR_SWIPE_PAGE_TURN, &CrossPointSettings::swipePageTurn,
@@ -263,6 +266,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_SNUB_DIAL, &CrossPointSettings::snubDial,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "snubDial",
                          StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_SNUB_DIAL_SPEED, &CrossPointSettings::snubDialSpeed,
+                         {StrId::STR_SNUB_DIAL_FAST, StrId::STR_SNUB_DIAL_MEDIUM, StrId::STR_SNUB_DIAL_SLOW},
+                         "snubDialSpeed", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Action(StrId::STR_SNUB_CALIBRATE, SettingAction::SnubCalibration, StrId::STR_CAT_CONTROLS));
 #endif
   emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
