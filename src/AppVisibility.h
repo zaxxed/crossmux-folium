@@ -24,6 +24,7 @@ enum class AppId : uint8_t {
   Calculator = 15,
   Woodfish = 16,
   Library = 17,
+  Dashboard = 30,
   RoomSensor = 31,  // Folium apps count down from 31, clear of upstream IDs
   Count = 32,
 };

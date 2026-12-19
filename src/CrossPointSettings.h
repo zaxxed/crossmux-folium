@@ -54,6 +54,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     TRANSPARENT = 7,
     TRANSPARENT_CUSTOM = TRANSPARENT,
     COVER_TRANSPARENT = 8,
+#if FREEINK_BOARD_EXT_READER
+    DASHBOARD = 9,
+#endif
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };

@@ -124,6 +124,7 @@ class ActivityManager {
   void goToSettings(SettingsSection openSection = SettingsSection::End);
   void goToUglyAvatar();
 #if FREEINK_BOARD_EXT_READER
+  void goToDashboard();
   void goToRoomSensor();
 #endif
   void goToReadingStatsMenu();

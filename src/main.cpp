@@ -51,6 +51,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "WifiCredentialStore.h"
+#include "activities/apps/dashboard/DashboardFonts.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #ifdef ENABLE_CHINESE_VERSION
@@ -740,6 +741,9 @@ bool setupDisplayAndFonts(bool seamless = false, bool logSdFontLoadHeap = false)
   renderer.setFallbackFont(UI_10_FONT_ID, CJK_UI_10_FONT_ID);
   renderer.setFallbackFont(UI_12_FONT_ID, CJK_UI_12_FONT_ID);
   renderer.setFallbackFont(NOTOSANS_18_FONT_ID, CJK_UI_12_FONT_ID);
+#if FREEINK_BOARD_EXT_READER
+  dashboard::installFonts(renderer);
+#endif
   renderer.insertFont(BaseTheme::STATUS_NUMERIC_FONT_ID, smallFontFamily);
 #if FREEINK_DEVICE_READPICO
   renderer.insertFont(READER_STATUS_FONT_ID, smallFontFamily);

@@ -21,6 +21,7 @@
 #include "apps/AppsMenuActivity.h"
 #include "apps/airpage/AirPageActivity.h"
 #include "apps/avatar/UglyAvatarActivity.h"
+#include "apps/dashboard/DashboardActivity.h"
 #include "apps/room-sensor/RoomSensorActivity.h"
 #include "apps/buddy/BuddyActivity.h"
 #include "apps/calculator/CalculatorActivity.h"
@@ -537,6 +538,7 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
 
 void ActivityManager::goToUglyAvatar() { replaceActivityWith<UglyAvatarActivity>(); }
 #if FREEINK_BOARD_EXT_READER
+void ActivityManager::goToDashboard() { replaceActivityWith<DashboardActivity>(); }
 void ActivityManager::goToRoomSensor() { replaceActivityWith<RoomSensorActivity>(); }
 #endif
 

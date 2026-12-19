@@ -20,6 +20,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::QUICK_RESUME] = StrId::STR_QUICK_RESUME;
     values[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     values[CrossPointSettings::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
+#if FREEINK_BOARD_EXT_READER
+    values[CrossPointSettings::DASHBOARD] = StrId::STR_DASHBOARD_TITLE;
+#endif
     return values;
   }();
   static constexpr auto STATUS_BAR_CLOCK_VALUES = [] {

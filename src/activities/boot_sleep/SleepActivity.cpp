@@ -23,6 +23,7 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "activities/apps/dashboard/DashboardActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -697,6 +698,11 @@ void SleepActivity::onEnter() {
       } else {
         return renderCustomSleepScreen();
       }
+#if FREEINK_BOARD_EXT_READER
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD):
+      dashboard::drawCurrent(renderer);
+      return renderer.displayBuffer(kSleepClean);
+#endif
     default:
       return renderDefaultSleepScreen();
   }
