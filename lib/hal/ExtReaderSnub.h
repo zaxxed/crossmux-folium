@@ -44,6 +44,11 @@ bool present();
 // The Settings toggle. Off: no keys, no wake, the sensor sleeps (5 nA).
 void setEnabled(bool enabled);
 
+// Dial (Settings > Controls > Snub Dial): circling the tilted knob scrolls, one
+// Down press per 45 degrees clockwise and one Up press anticlockwise (swapped
+// when inverted). 0 off, 1 normal, 2 inverted.
+void setDial(uint8_t mode);
+
 // Keys held now, in expander bit order (bit 0..4 = Right, Select, Left, Up,
 // Down). Polls the sensor while the knob is in use; otherwise only checks INT.
 uint8_t readKeys();

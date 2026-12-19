@@ -40,6 +40,34 @@ bool calibrating = false;
 bool armed = false;  // wake-up-and-sleep, waiting for INT
 unsigned long lastMotionMs = 0;
 
+// Dial steps go out as short Up/Down presses, one at a time, each long enough
+// for InputManager's debounce and with a gap so it sees every release.
+constexpr unsigned long DIAL_PRESS_MS = 50;
+constexpr unsigned long DIAL_GAP_MS = 40;
+constexpr int DIAL_QUEUE = 4;  // steps owed at most: a fast spin doesn't run on
+uint8_t dialMode = 0;
+int dialOwed = 0;  // + = Down
+uint8_t dialKey = 0;
+unsigned long dialUntil = 0;
+
+uint8_t dialPress(const unsigned long now) {
+  if (dialKey != 0) {
+    if (static_cast<long>(now - dialUntil) < 0) return dialKey;
+    dialKey = 0;
+    dialUntil = now + DIAL_GAP_MS;
+  }
+  if (dialOwed == 0 || static_cast<long>(now - dialUntil) < 0) return 0;
+  dialKey = dialOwed > 0 ? snub::DOWN : snub::UP;
+  dialOwed += dialOwed > 0 ? -1 : 1;
+  dialUntil = now + DIAL_PRESS_MS;
+  return dialKey;
+}
+
+void dialClear() {
+  dialOwed = 0;
+  dialKey = 0;
+}
+
 // I2C dropouts: a loose contact moved by the knob left the ESP32 driver failing
 // every call until the bus was reset (bench, 2026-12-12).
 uint8_t failStreak = 0;
@@ -250,17 +278,33 @@ uint8_t readKeys() {
     return 0;
   }
   snub::Vec3 s;
-  if (!sample(s)) return nav.key();
+  if (!sample(s)) return nav.key() | dialPress(now);
   const uint8_t key = nav.update(s);
   const auto& c = nav.config();
   if (key != snub::NONE || nav.lateral() >= 0.5f * c.dirOff || fabsf(nav.press()) >= 0.5f * c.pressOff) {
     lastMotionMs = now;
   }
-  if (key == snub::NONE && now - lastMotionMs > IDLE_MS && !nav.fault()) {
+  if (const int steps = nav.takeSteps()) {
+    // Owed steps in the other direction are dropped: turning back means stop.
+    const int want = dialMode == 2 ? -steps : steps;
+    if ((want > 0) != (dialOwed > 0)) dialOwed = 0;
+    dialOwed += want;
+    if (dialOwed > DIAL_QUEUE) dialOwed = DIAL_QUEUE;
+    if (dialOwed < -DIAL_QUEUE) dialOwed = -DIAL_QUEUE;
+    LOG_INF("SNUB", "Dial %+d at %.0f deg, lateral %.2f mT", steps, nav.angle(), nav.lateral());
+  }
+  snub::Navigator::Turn turn;
+  if (nav.takeTurn(turn)) {
+    LOG_INF("SNUB", "Dial turn: %.0f deg, %+d steps, lateral %.2f to %.2f mT at the steps", turn.degrees, turn.steps,
+            turn.rMin, turn.rMax);
+  }
+  const uint8_t dial = dialPress(now);
+  if (dial != 0 || dialOwed != 0) lastMotionMs = now;
+  if (key == snub::NONE && dial == 0 && dialOwed == 0 && now - lastMotionMs > IDLE_MS && !nav.fault()) {
     rtcRest = nav.rest();  // after drift tracking
     arm(0.22f, AWAKE_INTERVAL_MS);
   }
-  return key;
+  return key | dial;
 }
 
 // Calibration samples every 10 ms too, so it keeps the main loop from idling.
@@ -285,7 +329,15 @@ void setEnabled(const bool on) {
 bool held() {
   if (!ready || !enabled) return false;
   readKeys();
-  return nav.key() != snub::NONE;
+  return nav.key() != snub::NONE || dialKey != 0;
+}
+
+void setDial(const uint8_t mode) {
+  if (mode == dialMode) return;
+  dialMode = mode;
+  nav.setDial(mode != 0);
+  dialClear();
+  LOG_INF("SNUB", "Dial %s", mode == 0 ? "off" : mode == 1 ? "on" : "on, inverted");
 }
 
 uint64_t armForSleep() {

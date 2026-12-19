@@ -587,6 +587,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // swipes turning pages (normal or inverted) and the pocket check. It sets
   // swipePageTurn and pocketSleep, which 1.2 doesn't show.
   uint8_t gestures = TILT_OFF;
+  // Circling the tilted snub scrolls, like a click wheel: off, normal (clockwise =
+  // Down / next) or inverted. Off by default: plain tilts wait 150 ms while it is on.
+  uint8_t snubDial = TILT_OFF;
 #endif
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;

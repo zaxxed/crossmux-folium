@@ -13,6 +13,13 @@
 // Output is a key level mask, exactly like the five tactile keys on the
 // MCP23017 (bit order GPA0..GPA4), so the reader's existing debounce,
 // long-press and repeat handling applies unchanged.
+//
+// Dial (setDial): keep the knob tilted and roll the thumb round its rim, and
+// the tilt direction sweeps round like a click wheel. Every 45 degrees is one
+// step (takeSteps(), + = clockwise seen from the face). A plain tilt then has
+// to stay put for DIAL_WAIT samples before it counts as a key, so that the
+// start of a circle doesn't fire Right, Left, Up or Down first. The dial is off
+// by default and is not part of Config, which is stored as raw bytes in NVS.
 
 #include <math.h>
 #include <stdint.h>
@@ -150,6 +157,44 @@ class Navigator {
     candidate_ = NONE;
     count_ = 0;
     needCentre_ = false;
+    stopDial();
+  }
+
+  // Dial: one step per DIAL_STEP of rotation while the knob stays tilted.
+  static constexpr float DIAL_STEP = 0.7854f;   // 45 degrees: 8 steps a turn
+  static constexpr float DIAL_STILL = 0.35f;    // 20 degrees: more than this and a tilt isn't a key
+  static constexpr uint8_t DIAL_WAIT = 15;      // samples (150 ms) a tilt must stay put to be a key
+  void setDial(bool on) {
+    if (on == dial_) return;
+    dial_ = on;
+    stopDial();
+    steps_ = 0;
+  }
+  bool dial() const { return dial_; }
+  // Steps since the last call, + = clockwise.
+  int takeSteps() {
+    const int s = steps_;
+    steps_ = 0;
+    return s;
+  }
+  // The knob is being circled: no direction keys until it is let go.
+  bool turning() const { return turning_; }
+  // Angle of the last sample, degrees, 0 = Right, 90 = Up.
+  float angle() const { return atan2f(v_, u_) * 57.29578f; }
+  // One circle, for logging and tuning: how far it turned, the steps it gave and
+  // the lateral field at its steps, one every 45 degrees (an even membrane keeps
+  // rMin close to rMax).
+  struct Turn {
+    float degrees = 0;
+    int steps = 0;
+    float rMin = 0, rMax = 0;
+  };
+  // True once, when a circle that gave steps has ended.
+  bool takeTurn(Turn& out) {
+    if (!turnDone_) return false;
+    turnDone_ = false;
+    out = turn_;
+    return true;
   }
   const Vec3& rest() const { return rest_; }
   bool haveRest() const { return haveRest_; }
@@ -170,11 +215,13 @@ class Navigator {
     if (fault_) {
       key_ = NONE;
       count_ = 0;
+      stopDial();
       return key_;
     }
 
     const bool centred = r_ < c_.dirOff && p_ < c_.pressOff;
     if (centred) needCentre_ = false;
+    if (dial_) trackDial();
 
     // Release: a held key lets go only when its own signal falls back below
     // the off level. Sweeping Right -> Up without passing the centre does not
@@ -192,14 +239,19 @@ class Navigator {
       rest_.z += c_.drift * (b.z - rest_.z);
     }
 
-    const uint8_t want = needCentre_ ? NONE : classify();
+    const uint8_t want = needCentre_ || turning_ ? NONE : classify();
     if (want == NONE || want != candidate_) {
       candidate_ = want;
       count_ = want == NONE ? 0 : 1;
+      candAngle_ = sweep_;
+    } else if (dial_ && want != SELECT && fabsf(sweep_ - candAngle_) > DIAL_STILL) {
+      count_ = 1;  // moving round: wait until it holds still, or becomes a turn
+      candAngle_ = sweep_;
     } else if (count_ < 255) {
       ++count_;
     }
-    if (candidate_ != NONE && count_ >= c_.settle) {
+    const uint8_t need = dial_ && candidate_ != SELECT ? DIAL_WAIT : c_.settle;
+    if (candidate_ != NONE && count_ >= need) {
       key_ = candidate_;
       candidate_ = NONE;
       count_ = 0;
@@ -216,6 +268,61 @@ class Navigator {
   float lateral() const { return r_; }
 
  private:
+  void stopDial() {
+    if (turning_ && turn_.steps != 0) turnDone_ = true;
+    tracking_ = false;
+    turning_ = false;
+    acc_ = 0;
+  }
+
+  // Follows the tilt direction while the knob is tilted and no key is held.
+  void trackDial() {
+    if (!tracking_) {
+      if (r_ < c_.dirOn || key_ != NONE || needCentre_) return;
+      tracking_ = true;
+      lastAngle_ = atan2f(v_, u_);
+      acc_ = 0;
+      sweep_ = 0;
+      candAngle_ = 0;
+      turn_ = Turn();
+      return;
+    }
+    if (r_ < c_.dirOff || key_ != NONE) {
+      stopDial();
+      return;
+    }
+    const float a = atan2f(v_, u_);
+    float d = a - lastAngle_;
+    if (d > 3.14159265f) d -= 6.2831853f;
+    if (d < -3.14159265f) d += 6.2831853f;
+    lastAngle_ = a;
+    acc_ += d;
+    sweep_ += d;
+    turn_.degrees += d * 57.29578f;
+    const int before = turn_.steps;
+    // Angles grow anticlockwise (Right to Up), so clockwise is a falling angle.
+    while (acc_ <= -DIAL_STEP) {
+      acc_ += DIAL_STEP;
+      ++steps_;
+      ++turn_.steps;
+      turning_ = true;
+    }
+    while (acc_ >= DIAL_STEP) {
+      acc_ -= DIAL_STEP;
+      --steps_;
+      --turn_.steps;
+      turning_ = true;
+    }
+    if (turn_.steps != before) {
+      if (turn_.rMax == 0 || r_ < turn_.rMin) turn_.rMin = r_;
+      if (r_ > turn_.rMax) turn_.rMax = r_;
+    }
+    if (turning_) {
+      candidate_ = NONE;
+      count_ = 0;
+    }
+  }
+
   uint8_t classify() const {
     if (r_ >= c_.dirOn) {
       const float au = fabsf(u_), av = fabsf(v_);
@@ -236,6 +343,17 @@ class Navigator {
   bool needCentre_ = false;
   bool fault_ = false;
   float u_ = 0, v_ = 0, p_ = 0, r_ = 0;
+  // Dial
+  bool dial_ = false;
+  bool tracking_ = false;  // tilted past dirOn, following the angle
+  bool turning_ = false;   // a step has fired in this tilt
+  bool turnDone_ = false;
+  float lastAngle_ = 0;    // radians
+  float acc_ = 0;          // rotation not yet given out as steps
+  float sweep_ = 0;        // rotation since the tilt began
+  float candAngle_ = 0;    // sweep_ when the current key candidate began
+  int steps_ = 0;
+  Turn turn_;
 };
 
 }  // namespace snub
