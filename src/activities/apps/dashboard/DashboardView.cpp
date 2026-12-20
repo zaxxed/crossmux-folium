@@ -17,7 +17,8 @@ constexpr int MARGIN = 26;
 constexpr int ROW_HEIGHT = 94;
 constexpr int TOP = 8;  // keeps a first block's rule off the edge of the glass
 constexpr int FOOTER_HEIGHT = 40;
-constexpr int HEADER_HEIGHT = 30;
+constexpr int HEADER_HEIGHT = 34;
+constexpr int HEADER_BASELINE = 26;
 constexpr int GAP = 12;
 
 constexpr const char* WEEKDAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -154,9 +155,10 @@ class Painter {
   // Rule and heading. Returns the space below them.
   Area heading(const Area area, const char* title, const std::string& note) const {
     rule(area.y);
-    const Area line{area.y + 2, HEADER_HEIGHT - 2};
-    left(SANS_10, line, title, EpdFontFamily::BOLD);
-    right(SANS_8, line, note);
+    const int baseline = area.y + HEADER_BASELINE;  // shared, though the two sizes differ
+    r_.drawText(SANS_10, MARGIN, baseline - r_.getFontAscenderSize(SANS_10), title, true, EpdFontFamily::BOLD);
+    r_.drawText(SANS_8, MARGIN + width_ - r_.getTextWidth(SANS_8, note.c_str()),
+                baseline - r_.getFontAscenderSize(SANS_8), note.c_str());
     return {area.y + HEADER_HEIGHT, area.height - HEADER_HEIGHT};
   }
 
@@ -237,13 +239,13 @@ class Painter {
     const Area body =
         heading(area, title, std::to_string(data_.reminders.size()) + " " + tr(STR_DASHBOARD_OPEN_COUNT));
     const int shown = std::min<int>(rows == 2 ? 3 : 5, data_.reminders.size());
-    constexpr int HEIGHT = 50;
+    const int height = rows == 2 ? 50 : 49;
     constexpr int CIRCLE = 18;
     for (int i = 0; i < shown; ++i) {
       const Reminder& reminder = data_.reminders[i];
-      const Area row{body.y + i * HEIGHT, HEIGHT};
+      const Area row{body.y + i * height, height};
       hairline(row.y);
-      r_.drawRoundedRect(MARGIN, row.y + (HEIGHT - CIRCLE) / 2, CIRCLE, CIRCLE, 2, CIRCLE / 2, true);
+      r_.drawRoundedRect(MARGIN, row.y + (height - CIRCLE) / 2, CIRCLE, CIRCLE, 2, CIRCLE / 2, true);
       const int due = context_.now == 0 ? 0 : right(SANS_8, row, dueText(reminder, context_));
       const int x = MARGIN + CIRCLE + 14;
       const std::string text =
@@ -259,22 +261,23 @@ class Painter {
     }
     const bool dated = data_.newsFetched != 0 && context_.now != 0;
     const Area body = heading(area, title, dated ? pastText(data_.newsFetched, context_) : std::string());
-    const int shown = std::min<int>(rows == 2 ? 3 : 5, data_.news.size());
-    constexpr int HEIGHT = 50;
+    // Each story has room for a two-line headline and its source.
+    const int slots = rows == 2 ? 2 : 3;
+    const int height = body.height / slots;
+    const int shown = std::min<int>(slots, data_.news.size());
     const int lineHeight = r_.getLineHeight(SANS_10);
     for (int i = 0; i < shown; ++i) {
       const Headline& headline = data_.news[i];
-      const int y = body.y + i * HEIGHT;
-      hairline(y);
-      // A long headline takes both lines; a short one leaves the second to its source.
+      const Area row{body.y + i * height, height};
+      hairline(row.y);
       const auto lines = r_.wrappedText(SANS_10, headline.title.c_str(), width_, 2);
-      for (size_t k = 0; k < lines.size(); ++k) {
-        r_.drawText(SANS_10, MARGIN, y + 1 + static_cast<int>(k) * (lineHeight - 1), lines[k].c_str());
+      const int sourceHeight = headline.source.empty() ? 0 : r_.getLineHeight(SANS_8);
+      int y = row.y + (row.height - static_cast<int>(lines.size()) * lineHeight - sourceHeight) / 2;
+      for (const std::string& line : lines) {
+        r_.drawText(SANS_10, MARGIN, y, line.c_str());
+        y += lineHeight;
       }
-      if (lines.size() == 1) {
-        r_.drawText(SANS_8, MARGIN, y + lineHeight + 1,
-                    r_.truncatedText(SANS_8, headline.source.c_str(), width_).c_str());
-      }
+      if (sourceHeight) r_.drawText(SANS_8, MARGIN, y, r_.truncatedText(SANS_8, headline.source.c_str(), width_).c_str());
     }
   }
 
